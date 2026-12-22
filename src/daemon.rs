@@ -14,6 +14,15 @@ fn plist_path() -> Result<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(target_os = "macos")]
 pub fn install(bind: &str, port: u16) -> Result<String> {
     let exe = std::env::current_exe().context("Could not resolve current binary path")?;
     let plist = plist_path()?;
@@ -37,7 +46,7 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
     <string>{}</string>
     <string>serve</string>
     <string>--bind</string>
-    <string>{bind}</string>
+    <string>{}</string>
     <string>--port</string>
     <string>{port}</string>
   </array>
@@ -52,12 +61,16 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
 </dict>
 </plist>
 "#,
-        exe.display(),
-        stdout_log.display(),
-        stderr_log.display()
+        xml_escape(&exe.display().to_string()),
+        xml_escape(bind),
+        xml_escape(&stdout_log.display().to_string()),
+        xml_escape(&stderr_log.display().to_string())
     );
     std::fs::write(&plist, content)?;
-    let _ = Command::new("launchctl").args(["unload", "-w"]).arg(&plist).output();
+    let _ = Command::new("launchctl")
+        .args(["unload", "-w"])
+        .arg(&plist)
+        .output();
     let status = Command::new("launchctl")
         .args(["load", "-w"])
         .arg(&plist)
@@ -66,14 +79,20 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
     if !status.success() {
         anyhow::bail!("launchctl load exited with status {status}");
     }
-    Ok(format!("Installed and started launchd agent at {}", plist.display()))
+    Ok(format!(
+        "Installed and started launchd agent at {}",
+        plist.display()
+    ))
 }
 
 #[cfg(target_os = "macos")]
 pub fn uninstall() -> Result<String> {
     let plist = plist_path()?;
     if plist.exists() {
-        let _ = Command::new("launchctl").args(["unload", "-w"]).arg(&plist).output();
+        let _ = Command::new("launchctl")
+            .args(["unload", "-w"])
+            .arg(&plist)
+            .output();
         std::fs::remove_file(&plist)?;
         Ok(format!("Unloaded and removed {}", plist.display()))
     } else {
@@ -90,27 +109,38 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
     if let Some(parent) = unit.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let escaped_exe = exe.display().to_string().replace('"', "\\\"");
     let content = format!(
         "[Unit]\nDescription=qroute local smart search router\nAfter=network.target\n\n\
-         [Service]\nExecStart={} serve --bind {bind} --port {port}\nRestart=always\nRestartSec=2\n\n\
-         [Install]\nWantedBy=default.target\n",
-        exe.display()
+         [Service]\nExecStart=\"{escaped_exe}\" serve --bind {bind} --port {port}\nRestart=always\nRestartSec=2\n\n\
+         [Install]\nWantedBy=default.target\n"
     );
     std::fs::write(&unit, content)?;
-    let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
-    let _ = Command::new("systemctl").args(["--user", "enable", "--now", "qroute.service"]).status();
-    Ok(format!("Installed systemd user service at {}", unit.display()))
+    let _ = Command::new("systemctl")
+        .args(["--user", "daemon-reload"])
+        .status();
+    let _ = Command::new("systemctl")
+        .args(["--user", "enable", "--now", "qroute.service"])
+        .status();
+    Ok(format!(
+        "Installed systemd user service at {}",
+        unit.display()
+    ))
 }
 
 #[cfg(target_os = "linux")]
 pub fn uninstall() -> Result<String> {
-    let _ = Command::new("systemctl").args(["--user", "disable", "--now", "qroute.service"]).status();
+    let _ = Command::new("systemctl")
+        .args(["--user", "disable", "--now", "qroute.service"])
+        .status();
     let unit = dirs::config_dir()
         .context("Could not determine config dir")?
         .join("systemd/user/qroute.service");
     if unit.exists() {
         std::fs::remove_file(&unit)?;
-        let _ = Command::new("systemctl").args(["--user", "daemon-reload"]).status();
+        let _ = Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
         Ok(format!("Removed {}", unit.display()))
     } else {
         Ok("No systemd user service found.".to_string())
@@ -122,7 +152,9 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
     let exe = std::env::current_exe().context("Could not resolve current binary path")?;
     let tr = format!("\"{}\" serve --bind {bind} --port {port}", exe.display());
     let status = Command::new("schtasks")
-        .args(["/Create", "/F", "/SC", "ONLOGON", "/TN", "qroute", "/TR", &tr])
+        .args([
+            "/Create", "/F", "/SC", "ONLOGON", "/TN", "qroute", "/TR", &tr,
+        ])
         .status()
         .context("Failed to create Windows scheduled task")?;
     if !status.success() {
@@ -133,6 +165,8 @@ pub fn install(bind: &str, port: u16) -> Result<String> {
 
 #[cfg(target_os = "windows")]
 pub fn uninstall() -> Result<String> {
-    let _ = Command::new("schtasks").args(["/Delete", "/F", "/TN", "qroute"]).status();
+    let _ = Command::new("schtasks")
+        .args(["/Delete", "/F", "/TN", "qroute"])
+        .status();
     Ok("Deleted Windows scheduled task 'qroute'.".to_string())
 }

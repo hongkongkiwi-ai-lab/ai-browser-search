@@ -47,6 +47,22 @@ pub fn check_privacy(query: &str, cfg: &CompiledConfig) -> PrivacyVerdict {
     let mut reasons = Vec::new();
 
     for (name, re) in &builtin_rules().rules {
+        if *name == "credit_card_like" {
+            if re.find_iter(query).any(|m| luhn_valid(m.as_str())) {
+                reasons.push((*name).to_string());
+            }
+            continue;
+        }
+        if *name == "email_address" {
+            if re.find_iter(query).any(|m| {
+                // Skip git SSH URLs like git@github.com:org/repo
+                let after = &query[m.end()..];
+                !(m.as_str().starts_with("git@") && after.starts_with(':'))
+            }) {
+                reasons.push((*name).to_string());
+            }
+            continue;
+        }
         if re.is_match(query) {
             reasons.push((*name).to_string());
         }
@@ -71,7 +87,9 @@ pub fn check_privacy(query: &str, cfg: &CompiledConfig) -> PrivacyVerdict {
     let threshold = cfg.raw.privacy.entropy_threshold;
     let min_len = cfg.raw.privacy.entropy_min_len;
     for tok in query.split_whitespace() {
-        let clean = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-' && c != '=' && c != '+');
+        let clean = tok.trim_matches(|c: char| {
+            !c.is_alphanumeric() && c != '_' && c != '-' && c != '=' && c != '+'
+        });
         if clean.len() >= min_len && !clean.contains("://") && has_mixed_classes(clean) {
             let h = shannon_entropy(clean);
             if h >= threshold {
@@ -85,6 +103,28 @@ pub fn check_privacy(query: &str, cfg: &CompiledConfig) -> PrivacyVerdict {
         blocked: !reasons.is_empty(),
         reasons,
     }
+}
+
+fn luhn_valid(s: &str) -> bool {
+    let digits: Vec<u32> = s.chars().filter_map(|c| c.to_digit(10)).collect();
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let mut sum = 0u32;
+    for (i, &d) in digits.iter().rev().enumerate() {
+        let val = if i % 2 == 1 {
+            let x = d * 2;
+            if x > 9 {
+                x - 9
+            } else {
+                x
+            }
+        } else {
+            d
+        };
+        sum += val;
+    }
+    sum.is_multiple_of(10)
 }
 
 fn has_mixed_classes(s: &str) -> bool {
@@ -135,5 +175,16 @@ mod tests {
         assert!(check_privacy("ssh 192.168.1.42", &cfg).blocked);
         assert!(check_privacy("check api.corp.internal status", &cfg).blocked);
         assert!(!check_privacy("tokio spawn async task rust", &cfg).blocked);
+    }
+
+    #[test]
+    fn allows_git_ssh_and_non_luhn_numbers() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        // SSH git URL must not trigger email_address
+        assert!(!check_privacy("git@github.com:org/repo", &cfg).blocked);
+        // Random 13-digit unix ms timestamp (not Luhn-valid) must not block
+        assert!(!check_privacy("error at 1700000000001", &cfg).blocked);
+        // Valid Luhn test card (4111...) must block
+        assert!(check_privacy("4111 1111 1111 1111", &cfg).blocked);
     }
 }

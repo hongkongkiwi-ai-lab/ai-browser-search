@@ -33,8 +33,15 @@ code, pre, textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospac
 
 .panel { display: none; }
 .panel.active { display: block; }
-.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; font-size: 16px; }
+.panel-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-actions input[type="search"] { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; min-width: 180px; }
+
+.route-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; align-items: center; }
+.route-form input, .route-form select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: #0c0e12; color: var(--text); font-size: 13px; }
+.route-form #rUrl { grid-column: span 2; }
+@media (max-width: 640px) { .route-form #rUrl { grid-column: span 1; } }
 
 .test-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .test-bar input[type="text"] { flex: 1; min-width: 240px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 14px; }

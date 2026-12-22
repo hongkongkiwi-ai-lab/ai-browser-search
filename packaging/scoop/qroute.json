@@ -1,0 +1,26 @@
+{
+  "version": "0.1.0",
+  "description": "Zero-hosting single-binary local smart search router with deterministic rules, local semantic matching, privacy firewall, and ultra-fast LLM fallback",
+  "homepage": "https://github.com/hongkongkiwi-ai-lab/ai-browser-search",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/hongkongkiwi-ai-lab/ai-browser-search/releases/download/v0.1.0/qroute-v0.1.0-x86_64-pc-windows-msvc.zip",
+      "hash": ""
+    }
+  },
+  "bin": "qroute.exe",
+  "checkver": {
+    "github": "https://github.com/hongkongkiwi-ai-lab/ai-browser-search"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/hongkongkiwi-ai-lab/ai-browser-search/releases/download/v$version/qroute-v$version-x86_64-pc-windows-msvc.zip",
+        "hash": {
+          "url": "$url.sha256"
+        }
+      }
+    }
+  }
+}

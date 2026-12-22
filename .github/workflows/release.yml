@@ -1,0 +1,310 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.1.0"
+        required: true
+        type: string
+      publish:
+        description: "Publish/update the GitHub Release, container image, crate, and tap"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    uses: hongkongkiwi-ai-lab/.github/.github/workflows/release-rust.yml@b7e38ec0132b4f00521c144fd923b70899433507
+    with:
+      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      package-dir: .
+      artifact-name: qroute
+      linux-libc: gnu
+      verify-changelog: true
+      publish: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+    permissions:
+      contents: write
+
+  container:
+    name: Publish multi-arch OCI image (Docker & Apple Containers)
+    needs: release
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Download published Linux release binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist/linux-amd64 dist/linux-arm64 tmp
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            -p "qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" \
+            -p "qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
+            -D tmp
+          tar -xzf "tmp/qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C dist/linux-amd64
+          tar -xzf "tmp/qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" -C dist/linux-arm64
+          chmod 755 dist/linux-amd64/qroute dist/linux-arm64/qroute
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch OCI image (linux/amd64 + linux/arm64)
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          REVISION=$(git rev-parse HEAD)
+          VERSION="${TAG#v}"
+          labels=(
+            --label "org.opencontainers.image.title=qroute"
+            --label "org.opencontainers.image.version=${VERSION}"
+            --label "org.opencontainers.image.revision=${REVISION}"
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            --label "org.opencontainers.image.licenses=MIT"
+          )
+          docker buildx build --platform linux/amd64 "${labels[@]}" \
+            -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-amd64 \
+            -t "${IMAGE}:${TAG}-amd64" --push .
+          docker buildx build --platform linux/arm64 "${labels[@]}" \
+            -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-arm64 \
+            -t "${IMAGE}:${TAG}-arm64" --push .
+          docker buildx imagetools create -t "${IMAGE}:${TAG}" -t "${IMAGE}:latest" \
+            "${IMAGE}:${TAG}-amd64" "${IMAGE}:${TAG}-arm64"
+          echo "Published \`${IMAGE}:${TAG}\` and \`${IMAGE}:latest\` (linux/amd64, linux/arm64)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-crate:
+    name: Package and publish crate
+    needs: release
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Package .crate archive and upload to GitHub Release
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          cargo package --locked
+          CRATE="target/package/qroute-${VERSION}.crate"
+          test -f "$CRATE"
+          (cd target/package && sha256sum "qroute-${VERSION}.crate" > "qroute-${VERSION}.crate.sha256")
+          gh release upload "$TAG" "$CRATE" "target/package/qroute-${VERSION}.crate.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Uploaded \`qroute-${VERSION}.crate\` and checksum to release \`${TAG}\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to crates.io
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          status=$(curl -sS -A "qroute-release (https://github.com/${GITHUB_REPOSITORY})" \
+            -o /dev/null -w "%{http_code}" \
+            "https://crates.io/api/v1/crates/qroute/${VERSION}" || true)
+          if [ "$status" = "200" ]; then
+            echo "qroute ${VERSION} is already published on crates.io; skipping." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "CARGO_REGISTRY_TOKEN is not configured; skipping crates.io publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cargo publish --locked
+          echo "Published \`qroute ${VERSION}\` to crates.io." >> "$GITHUB_STEP_SUMMARY"
+
+  linux-packages:
+    name: Build Linux .deb and .rpm packages
+    needs: release
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Install nFPM
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/nfpm
+          gh release download --repo goreleaser/nfpm --pattern 'nfpm_*_amd64.deb' -D /tmp/nfpm
+          sudo dpkg -i /tmp/nfpm/nfpm_*_amd64.deb
+          nfpm --version
+
+      - name: Build and upload .deb and .rpm packages
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          mkdir -p dist/amd64 dist/arm64 out tmp
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            -p "qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" \
+            -p "qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
+            -D tmp
+          tar -xzf "tmp/qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C dist/amd64
+          tar -xzf "tmp/qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" -C dist/arm64
+          chmod 755 dist/amd64/qroute dist/arm64/qroute
+
+          for pair in "amd64:dist/amd64/qroute" "arm64:dist/arm64/qroute"; do
+            ARCH="${pair%%:*}"
+            BIN_PATH="${pair#*:}"
+            export VERSION ARCH BIN_PATH
+            nfpm package --config packaging/nfpm.yaml --packager deb --target out/
+            nfpm package --config packaging/nfpm.yaml --packager rpm --target out/
+          done
+
+          (
+            cd out
+            for f in *.deb *.rpm; do
+              sha256sum "$f" > "${f}.sha256"
+            done
+          )
+
+          gh release upload "$TAG" out/*.deb out/*.rpm out/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Uploaded Linux \`.deb\` and \`.rpm\` packages (amd64, arm64) and checksums to \`${TAG}\`." >> "$GITHUB_STEP_SUMMARY"
+
+  windows-zip:
+    name: Repackage Windows .zip archive
+    needs: release
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Build and upload Windows .zip for Winget and Scoop
+        run: |
+          set -euo pipefail
+          mkdir -p tmp win out
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            -p "qroute-${TAG}-x86_64-pc-windows-msvc.tar.gz" \
+            -D tmp
+          tar -xzf "tmp/qroute-${TAG}-x86_64-pc-windows-msvc.tar.gz" -C win
+          ZIP_NAME="qroute-${TAG}-x86_64-pc-windows-msvc.zip"
+          (cd win && zip -q "../out/${ZIP_NAME}" qroute.exe)
+          (cd out && sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+          gh release upload "$TAG" "out/${ZIP_NAME}" "out/${ZIP_NAME}.sha256" \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Uploaded \`${ZIP_NAME}\` and checksum to \`${TAG}\`." >> "$GITHUB_STEP_SUMMARY"
+
+  notify-homebrew-tap:
+    name: Notify Homebrew tap
+    needs: release
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - name: Trigger homebrew-qroute dispatch
+        if: env.HOMEBREW_TAP_TOKEN != ''
+        run: |
+          set -euo pipefail
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${HOMEBREW_TAP_TOKEN}" \
+            "https://api.github.com/repos/hongkongkiwi-ai-lab/homebrew-qroute/dispatches" \
+            -d "{\"event_type\":\"release-published\",\"client_payload\":{\"tag\":\"${TAG}\"}}"
+
+      - name: Skip when HOMEBREW_TAP_TOKEN is unset
+        if: env.HOMEBREW_TAP_TOKEN == ''
+        run: echo "HOMEBREW_TAP_TOKEN is not configured; tap will sync on its scheduled poll."
+
+  publish-winget:
+    name: Submit Winget manifest update
+    needs: [release, windows-zip]
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Update Winget package manifest
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: HongKongKiwiAILab.Qroute
+          version: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          installers-regex: '\.zip$'
+
+  update-release-notes:
+    name: Add package install links to release notes
+    needs: [release, container, publish-crate, linux-packages, windows-zip]
+    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Append package install section
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          VERSION="${TAG#v}"
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q '.body')
+          if grep -q '^## Packages$' <<<"$body"; then
+            echo "Release notes already contain ## Packages; skipping."
+            exit 0
+          fi
+          {
+            printf '%s\n\n' "$body"
+            cat <<EOF
+          ## Packages
+
+          - **Homebrew (macOS/Linux):** \`brew install hongkongkiwi-ai-lab/qroute/qroute\`
+          - **Cargo Binstall (prebuilt):** \`cargo binstall qroute\`
+          - **Cargo / crates.io:** \`cargo install qroute --locked\` (source archive: \`qroute-${VERSION}.crate\`)
+          - **Debian / Ubuntu (\`.deb\`):** download \`qroute_${VERSION}_amd64.deb\` or \`qroute_${VERSION}_arm64.deb\` from the assets above and run \`sudo apt install ./qroute_${VERSION}_*.deb\`
+          - **Fedora / RHEL / openSUSE (\`.rpm\`):** download \`qroute-${VERSION}-1.x86_64.rpm\` or \`qroute-${VERSION}-1.aarch64.rpm\` from the assets above and run \`sudo dnf install ./qroute-${VERSION}-1.*.rpm\`
+          - **Windows (Scoop / ZIP):** download \`qroute-${TAG}-x86_64-pc-windows-msvc.zip\` or install via \`packaging/scoop/qroute.json\`
+          - **Nix Flake:** \`nix run github:${GITHUB_REPOSITORY}/${TAG} -- --version\`
+          - **Docker (amd64/arm64):** \`docker run --rm -p 127.0.0.1:4190:4190 ${IMAGE}:${TAG} serve --bind 0.0.0.0 --port 4190\`
+          - **Apple Containers (macOS 26+):** \`container run --rm -p 127.0.0.1:4190:4190 ${IMAGE}:${TAG} serve --bind 0.0.0.0 --port 4190\`
+          EOF
+          } > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md

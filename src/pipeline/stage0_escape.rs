@@ -93,10 +93,13 @@ pub fn run(raw_query: &str, cfg: &CompiledConfig, bangs: &BangMap) -> Option<Sta
 
     // 4. Trailing AI escape hatch (? suffix)
     if !ai_suffix.is_empty() && q.ends_with(ai_suffix.as_str()) {
-        // Avoid treating standalone "?" or URLs with query strings as AI hatch
+        // Avoid treating standalone "?", bare domains, or URLs with query strings as AI hatch
         if q.len() > ai_suffix.len() {
             let clean = q[..q.len() - ai_suffix.len()].trim();
-            if !clean.is_empty() {
+            let looks_like_url = !clean.contains(' ')
+                && (clean.contains('/') || clean.contains('.'))
+                && !clean.ends_with('.');
+            if !clean.is_empty() && !looks_like_url {
                 let route = cfg.default_ai_route();
                 let url = render_url_template(&route.url_template, clean, &HashMap::new());
                 return Some(Stage0Hit {
@@ -142,15 +145,17 @@ fn detect_direct_url(q: &str, local_tlds: &[String]) -> Option<String> {
     if q.contains(' ') {
         return None;
     }
-    if q.starts_with("http://") || q.starts_with("https://") {
-        if Url::parse(q).is_ok() {
-            return Some(q.to_string());
-        }
+    if (q.starts_with("http://") || q.starts_with("https://")) && Url::parse(q).is_ok() {
+        return Some(q.to_string());
     }
-    if q.starts_with("localhost") && (q == "localhost" || q.starts_with("localhost:") || q.starts_with("localhost/")) {
+    if q.starts_with("localhost")
+        && (q == "localhost" || q.starts_with("localhost:") || q.starts_with("localhost/"))
+    {
         return Some(format!("http://{q}"));
     }
-    if q.starts_with("127.0.0.1") && (q == "127.0.0.1" || q.starts_with("127.0.0.1:") || q.starts_with("127.0.0.1/")) {
+    if q.starts_with("127.0.0.1")
+        && (q == "127.0.0.1" || q.starts_with("127.0.0.1:") || q.starts_with("127.0.0.1/"))
+    {
         return Some(format!("http://{q}"));
     }
     // Check user-defined internal TLDs like app.local, grafana.internal
@@ -193,5 +198,12 @@ mod tests {
         assert_eq!(a.route_id, "perplexity");
         let d = run("localhost:3000/dashboard", &cfg, &bangs).unwrap();
         assert_eq!(d.url, "http://localhost:3000/dashboard");
+    }
+
+    #[test]
+    fn bare_domain_with_question_mark_not_forced_ai() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let bangs = BangMap::default();
+        assert!(run("example.com/search?", &cfg, &bangs).is_none());
     }
 }

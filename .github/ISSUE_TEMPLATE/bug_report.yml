@@ -1,0 +1,89 @@
+name: Bug Report
+description: Report a bug in the qroute CLI, routing pipeline, privacy firewall, Web UI, extension, or daemon.
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!CAUTION]
+        > **Never post real API keys, sensitive search history, local usernames/profile paths, or personal data in a public issue.**
+        > For security vulnerabilities, use [GitHub Private Vulnerability Reporting](https://github.com/hongkongkiwi-ai-lab/ai-browser-search/security/advisories/new) instead.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of qroute is affected?
+      options:
+        - Stage 0 (escape hatches / bangs)
+        - Stage 1 (rules / regex / cache / bookmarks)
+        - Stage 2 (semantic / ONNX)
+        - Stage 3 (LLM fallback)
+        - Privacy firewall
+        - Web UI / HTTP API
+        - MV3 browser extension
+        - Daemon (`install` / `uninstall`)
+        - Importers (bangs / bookmarks / Raycast)
+        - Packaging / installation
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System & Architecture
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (x86_64)
+        - Linux (arm64)
+        - Windows (x86_64)
+        - Windows (arm64)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: qroute Version
+      description: Output of `qroute --version` (or commit SHA if built from source).
+      placeholder: "qroute 0.1.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Exact command, query, or config snippet (redact secrets and personal paths).
+      placeholder: |
+        1. Run `qroute test "tokio-rs/axum" --no-llm --json`
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the actual behavior and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted Diagnostics (Optional)
+      description: Paste redacted output from `qroute doctor` or `qroute test --json`, plus any error messages.
+      render: text
+
+  - type: checkboxes
+    id: safety_checklist
+    attributes:
+      label: Privacy & Verification Checklist
+      options:
+        - label: I have redacted all API keys, sensitive queries, personal profile paths, and local domains.
+          required: true
+        - label: I have checked `README.md` troubleshooting and confirmed this reproduces on the latest release.
+          required: false

@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1.7
+# Fast runtime OCI image that packages a precompiled qroute binary (from CI
+# artifacts or a release tarball). Works with Docker and Apple Containers.
+#
+# Example:
+#   docker build -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-amd64 -t qroute:latest .
+#   container build -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-arm64 -t qroute:latest .
+
+FROM ubuntu:24.04
+ARG DEBIAN_FRONTEND=noninteractive
+ARG BIN_DIR=dist/bin
+
+LABEL org.opencontainers.image.source="https://github.com/hongkongkiwi-ai-lab/ai-browser-search" \
+      org.opencontainers.image.description="Zero-hosting single-binary local smart search router with deterministic rules, local semantic matching, privacy firewall, and ultra-fast LLM fallback" \
+      org.opencontainers.image.licenses="MIT"
+
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -r -m -d /data -s /usr/sbin/nologin qroute \
+    && mkdir -p /data/.config/qroute /data/.local/share/qroute \
+    && chown -R qroute:qroute /data
+
+COPY ${BIN_DIR}/qroute /usr/local/bin/qroute
+COPY LICENSE /usr/share/doc/qroute/LICENSE
+RUN chmod 755 /usr/local/bin/qroute
+
+USER qroute
+WORKDIR /data
+ENV HOME=/data \
+    XDG_CONFIG_HOME=/data/.config \
+    XDG_DATA_HOME=/data/.local/share
+
+EXPOSE 4190
+ENTRYPOINT ["/usr/local/bin/qroute"]
+CMD ["--help"]

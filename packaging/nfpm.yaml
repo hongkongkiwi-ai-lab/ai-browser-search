@@ -1,0 +1,26 @@
+name: qroute
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: utils
+priority: optional
+maintainer: Hong Kong Kiwi AI Lab <andy+github@savage.hk>
+description: |
+  Zero-hosting single-binary local smart search router with deterministic rules,
+  local semantic matching, privacy firewall, and ultra-fast LLM fallback.
+vendor: Hong Kong Kiwi AI Lab
+homepage: https://github.com/hongkongkiwi-ai-lab/ai-browser-search
+license: MIT
+contents:
+  - src: ${BIN_PATH}
+    dst: /usr/bin/qroute
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/licenses/qroute/LICENSE
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/qroute/README.md
+    file_info:
+      mode: 0644

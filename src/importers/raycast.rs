@@ -56,3 +56,26 @@ fn slugify(s: &str) -> String {
         .trim_matches('_')
         .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_raycast_quicklink_json() {
+        let tmp = std::env::temp_dir().join(format!("qroute_rc_{}.json", std::process::id()));
+        std::fs::write(
+            &tmp,
+            r#"[{"name":"Linear Search","link":"https://linear.app/search?q={argument}","alias":"lin"}]"#,
+        )
+        .unwrap();
+        let routes = parse_raycast_quicklinks(&tmp).unwrap();
+        assert_eq!(routes.len(), 1);
+        assert_eq!(
+            routes[0].url_template,
+            "https://linear.app/search?q={query}"
+        );
+        assert_eq!(routes[0].bangs, vec!["lin".to_string()]);
+        let _ = std::fs::remove_file(&tmp);
+    }
+}

@@ -14,12 +14,15 @@ struct ModelSpec {
 const MODELS: &[ModelSpec] = &[
     ModelSpec {
         name: "bge-small-en-v1.5",
-        onnx_url: "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx",
-        tokenizer_url: "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/tokenizer.json",
+        onnx_url:
+            "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/onnx/model_quantized.onnx",
+        tokenizer_url:
+            "https://huggingface.co/Xenova/bge-small-en-v1.5/resolve/main/tokenizer.json",
     },
     ModelSpec {
         name: "all-MiniLM-L6-v2",
-        onnx_url: "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx",
+        onnx_url:
+            "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model_quantized.onnx",
         tokenizer_url: "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json",
     },
 ];
@@ -40,7 +43,11 @@ pub async fn pull_model(name: &str) -> Result<()> {
     let model_dest = dir.join("model.onnx");
     let tok_dest = dir.join("tokenizer.json");
 
-    println!("Downloading {} ONNX weights -> {}", spec.name, model_dest.display());
+    println!(
+        "Downloading {} ONNX weights -> {}",
+        spec.name,
+        model_dest.display()
+    );
     let model_sha = download_and_hash(&client, spec.onnx_url, &model_dest).await?;
     println!("  model.onnx sha256: {model_sha}");
 
@@ -59,14 +66,24 @@ async fn download_and_hash(client: &reqwest::Client, url: &str, dest: &Path) -> 
     if !resp.status().is_success() {
         bail!("Download failed ({}) for {url}", resp.status());
     }
-    let mut file = tokio::fs::File::create(dest).await?;
-    let mut stream = resp.bytes_stream();
-    let mut hasher = Sha256::new();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        hasher.update(&bytes);
-        file.write_all(&bytes).await?;
+    let tmp = dest.with_extension(format!("part.{}", std::process::id()));
+    let result = async {
+        let mut file = tokio::fs::File::create(&tmp).await?;
+        let mut stream = resp.bytes_stream();
+        let mut hasher = Sha256::new();
+        while let Some(chunk) = stream.next().await {
+            let bytes = chunk?;
+            hasher.update(&bytes);
+            file.write_all(&bytes).await?;
+        }
+        file.flush().await?;
+        drop(file);
+        tokio::fs::rename(&tmp, dest).await?;
+        Ok::<String, anyhow::Error>(hex::encode(hasher.finalize()))
     }
-    file.flush().await?;
-    Ok(hex::encode(hasher.finalize()))
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    result
 }

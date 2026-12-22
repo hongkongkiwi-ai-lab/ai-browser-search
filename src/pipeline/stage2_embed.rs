@@ -30,13 +30,13 @@ struct IndexedEntry {
 pub struct SemanticIndex {
     entries: Vec<IndexedEntry>,
     #[cfg(feature = "semantic")]
-    onnx: Option<OnnxEmbedder>,
+    onnx: Option<std::sync::Arc<OnnxEmbedder>>,
 }
 
 impl SemanticIndex {
     pub fn build(cfg: &CompiledConfig, exemplars: &[ExemplarEntry]) -> Self {
         #[cfg(feature = "semantic")]
-        let onnx = OnnxEmbedder::try_load(&cfg.raw.semantic.model);
+        let onnx = OnnxEmbedder::try_load(&cfg.raw.semantic.model).map(std::sync::Arc::new);
 
         let mut entries = Vec::new();
         for route in &cfg.raw.routes {
@@ -89,17 +89,34 @@ impl SemanticIndex {
         }
     }
 
-    pub fn add_exemplar(&mut self, route_id: String, text: String) {
-        let vec = embed_text(
-            &text,
+    pub fn clone_with_exemplar(&self, route_id: String, text: String) -> Self {
+        let mut entries = self.entries.clone();
+        let exists = entries
+            .iter()
+            .any(|e| e.route_id == route_id && e.text.eq_ignore_ascii_case(&text));
+        if !exists {
+            let vec = embed_text(
+                &text,
+                #[cfg(feature = "semantic")]
+                self.onnx.as_ref(),
+            );
+            entries.push(IndexedEntry {
+                route_id,
+                text,
+                vec,
+            });
+            // Keep memory bounded if many corrections accumulate
+            const MAX_ENTRIES: usize = 2000;
+            if entries.len() > MAX_ENTRIES {
+                let overflow = entries.len() - MAX_ENTRIES;
+                entries.drain(0..overflow);
+            }
+        }
+        Self {
+            entries,
             #[cfg(feature = "semantic")]
-            self.onnx.as_ref(),
-        );
-        self.entries.push(IndexedEntry {
-            route_id,
-            text,
-            vec,
-        });
+            onnx: self.onnx.clone(),
+        }
     }
 
     pub fn engine_name(&self) -> &'static str {
@@ -145,7 +162,11 @@ impl SemanticIndex {
         }
 
         let mut ranked: Vec<CandidateScore> = best_by_route.into_values().collect();
-        ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         ranked.truncate(5);
 
         let top1 = ranked.first().map(|c| c.score).unwrap_or(0.0);
@@ -173,10 +194,7 @@ impl SemanticIndex {
     }
 }
 
-fn embed_text(
-    text: &str,
-    #[cfg(feature = "semantic")] onnx: Option<&OnnxEmbedder>,
-) -> Vec<f32> {
+fn embed_text(text: &str, #[cfg(feature = "semantic")] onnx: Option<&OnnxEmbedder>) -> Vec<f32> {
     #[cfg(feature = "semantic")]
     if let Some(model) = onnx {
         if let Some(v) = model.embed(text) {
@@ -257,13 +275,33 @@ impl OnnxEmbedder {
         let model_path = dir.join("model.onnx");
         let tok_path = dir.join("tokenizer.json");
         if !model_path.exists() || !tok_path.exists() {
+            tracing::warn!(
+                "ONNX model '{model_name}' not found at {}; falling back to lexical_vec. Run `qroute model pull --model {model_name}`.",
+                dir.display()
+            );
             return None;
         }
-        let session = ort::session::Session::builder()
-            .ok()?
-            .commit_from_file(&model_path)
-            .ok()?;
-        let tokenizer = tokenizers::Tokenizer::from_file(&tok_path).ok()?;
+        let session =
+            match ort::session::Session::builder().and_then(|b| b.commit_from_file(&model_path)) {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::warn!(
+                        "Failed loading ONNX model {}: {e}; falling back to lexical_vec",
+                        model_path.display()
+                    );
+                    return None;
+                }
+            };
+        let tokenizer = match tokenizers::Tokenizer::from_file(&tok_path) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(
+                    "Failed loading tokenizer {}: {e}; falling back to lexical_vec",
+                    tok_path.display()
+                );
+                return None;
+            }
+        };
         Some(Self {
             session: std::sync::Mutex::new(session),
             tokenizer,
@@ -278,13 +316,25 @@ impl OnnxEmbedder {
         let seq_len = ids.len();
         let input_ids = ndarray::Array2::from_shape_vec((1, seq_len), ids).ok()?;
         let attn_mask = ndarray::Array2::from_shape_vec((1, seq_len), mask.clone()).ok()?;
-        let token_types = ndarray::Array2::from_shape_vec((1, seq_len), type_ids).ok()?;
 
         let mut session = self.session.lock().ok()?;
-        let outputs = session
-            .run(ort::inputs![input_ids, attn_mask, token_types].ok()?)
+        let wants_type_ids = session.inputs.iter().any(|i| i.name == "token_type_ids");
+        let outputs = if wants_type_ids {
+            let token_types = ndarray::Array2::from_shape_vec((1, seq_len), type_ids).ok()?;
+            session
+                .run(ort::inputs![input_ids, attn_mask, token_types].ok()?)
+                .map_err(|e| tracing::warn!("ONNX inference failed: {e}"))
+                .ok()?
+        } else {
+            session
+                .run(ort::inputs![input_ids, attn_mask].ok()?)
+                .map_err(|e| tracing::warn!("ONNX inference failed: {e}"))
+                .ok()?
+        };
+        let arr = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| tracing::warn!("ONNX output extraction failed: {e}"))
             .ok()?;
-        let arr = outputs[0].try_extract_tensor::<f32>().ok()?;
         let shape = arr.shape();
         if shape.len() != 3 {
             return None;
@@ -312,5 +362,22 @@ impl OnnxEmbedder {
             }
         }
         Some(pooled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn clone_with_exemplar_deduplicates() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let idx = SemanticIndex::build(&cfg, &[]);
+        let before = idx.entries.len();
+        let idx2 = idx.clone_with_exemplar("github".into(), "custom unique repo query".into());
+        assert_eq!(idx2.entries.len(), before + 1);
+        let idx3 = idx2.clone_with_exemplar("github".into(), "CUSTOM UNIQUE REPO QUERY".into());
+        assert_eq!(idx3.entries.len(), before + 1);
     }
 }

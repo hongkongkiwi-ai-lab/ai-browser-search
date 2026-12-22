@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="qroute — Zero-hosting single-binary local smart search router">
+  <defs>
+    <linearGradient id="cardBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+    <radialGradient id="leftGlow" cx="16%" cy="28%" r="48%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rightGlow" cx="84%" cy="55%" r="52%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="frameBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.50"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="wordAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="55%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <pattern id="gridDots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#334155" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Outer Rounded Banner Frame -->
+  <rect x="2" y="2" width="1196" height="336" rx="22" fill="url(#cardBg)"/>
+  <rect x="2" y="2" width="1196" height="336" rx="22" fill="url(#gridDots)"/>
+  <rect x="2" y="2" width="1196" height="336" rx="22" fill="url(#leftGlow)"/>
+  <rect x="2" y="2" width="1196" height="336" rx="22" fill="url(#rightGlow)"/>
+  <rect x="2" y="2" width="1196" height="336" rx="22" fill="none" stroke="url(#frameBorder)" stroke-width="2"/>
+
+  <!-- Mini Logo Squircle -->
+  <g transform="translate(48,54)">
+    <rect x="0" y="0" width="88" height="88" rx="22" fill="#0B1325" stroke="url(#frameBorder)" stroke-width="2"/>
+    <circle cx="28" cy="44" r="10" fill="none" stroke="#38BDF8" stroke-width="3.6"/>
+    <line x1="21" y1="51" x2="15" y2="57" stroke="#38BDF8" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M38 41 C48 41, 49 26, 62 26 L68 26" fill="none" stroke="url(#emeraldGrad)" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M38 44 L70 44" fill="none" stroke="url(#cyanGrad)" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M38 47 C48 47, 49 62, 62 62 L66 62" fill="none" stroke="url(#amberGrad)" stroke-width="3.6" stroke-linecap="round"/>
+    <circle cx="70" cy="26" r="4.8" fill="#10B981"/>
+    <circle cx="72" cy="44" r="5" fill="#38BDF8"/>
+    <circle cx="68" cy="62" r="4.8" fill="#F59E0B"/>
+  </g>
+
+  <!-- Eyebrow + Wordmark -->
+  <text x="156" y="76" fill="#34D399" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="700" letter-spacing="1.8">RUST SINGLE BINARY · LOCAL SMART SEARCH ROUTER</text>
+  <text x="156" y="128" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.2">q<tspan fill="url(#wordAccent)">route</tspan></text>
+
+  <!-- Subtitle -->
+  <text x="50" y="192" fill="#E2E8F0" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500">Instant deterministic bangs, regex routes, read-only bookmarks,</text>
+  <text x="50" y="219" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18">local semantic matching, privacy firewall &amp; optional LLM fallback.</text>
+
+  <!-- Bottom feature pills -->
+  <g transform="translate(50,256)" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="132" height="32" rx="16" fill="#0F172A" stroke="#10B981" stroke-opacity="0.55"/>
+    <text x="66" y="20" text-anchor="middle" fill="#6EE7B7">zero hosting</text>
+
+    <rect x="144" y="0" width="144" height="32" rx="16" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.55"/>
+    <text x="216" y="20" text-anchor="middle" fill="#7DD3FC">127.0.0.1:4190</text>
+
+    <rect x="300" y="0" width="148" height="32" rx="16" fill="#0F172A" stroke="#F59E0B" stroke-opacity="0.55"/>
+    <text x="374" y="20" text-anchor="middle" fill="#FDE68A">privacy firewall</text>
+
+    <rect x="460" y="0" width="124" height="32" rx="16" fill="#0F172A" stroke="#818CF8" stroke-opacity="0.55"/>
+    <text x="522" y="20" text-anchor="middle" fill="#C7D2FE">MIT · Rust</text>
+  </g>
+
+  <!-- Right-side stylized routing card -->
+  <g transform="translate(684,38)">
+    <rect x="0" y="0" width="468" height="264" rx="16" fill="#0B1325" stroke="#1E293B" stroke-width="1.5"/>
+
+    <!-- Omnibox bar -->
+    <rect x="20" y="20" width="428" height="42" rx="10" fill="#0F172A" stroke="#334155" stroke-width="1.2"/>
+    <circle cx="42" cy="41" r="6" fill="none" stroke="#38BDF8" stroke-width="2"/>
+    <line x1="46" y1="45" x2="50" y2="49" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"/>
+    <text x="62" y="45" fill="#E2E8F0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13">?q=tokio-rs/axum · !tr en ja hi</text>
+    <rect x="378" y="30" width="58" height="22" rx="6" fill="#10B981" fill-opacity="0.18" stroke="#10B981" stroke-opacity="0.45"/>
+    <text x="407" y="45" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700">307</text>
+
+    <!-- Connector line -->
+    <line x1="234" y1="62" x2="234" y2="82" stroke="#334155" stroke-width="1.5"/>
+
+    <!-- Pipeline stage rows -->
+    <g font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace">
+      <!-- Stage 0 -->
+      <rect x="20" y="82" width="428" height="34" rx="8" fill="#0F172A" stroke="#10B981" stroke-opacity="0.4"/>
+      <rect x="28" y="90" width="62" height="18" rx="4" fill="#10B981" fill-opacity="0.2"/>
+      <text x="59" y="103" text-anchor="middle" fill="#6EE7B7" font-size="10.5" font-weight="700">STAGE 0</text>
+      <text x="102" y="103" fill="#E2E8F0" font-size="12">Escape hatches &amp; bangs</text>
+      <text x="434" y="103" text-anchor="end" fill="#34D399" font-size="11.5">&lt;1 ms</text>
+
+      <!-- Stage 1 -->
+      <rect x="20" y="124" width="428" height="34" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-opacity="0.4"/>
+      <rect x="28" y="132" width="62" height="18" rx="4" fill="#38BDF8" fill-opacity="0.2"/>
+      <text x="59" y="145" text-anchor="middle" fill="#7DD3FC" font-size="10.5" font-weight="700">STAGE 1</text>
+      <text x="102" y="145" fill="#E2E8F0" font-size="12">Cache, regex &amp; bookmarks</text>
+      <text x="434" y="145" text-anchor="end" fill="#38BDF8" font-size="11.5">&lt;2 ms</text>
+
+      <!-- Privacy Firewall -->
+      <rect x="20" y="166" width="428" height="34" rx="8" fill="#1C1414" stroke="#EF4444" stroke-opacity="0.5"/>
+      <rect x="28" y="174" width="62" height="18" rx="4" fill="#EF4444" fill-opacity="0.22"/>
+      <text x="59" y="187" text-anchor="middle" fill="#FCA5A5" font-size="10.5" font-weight="700">SHIELD</text>
+      <text x="102" y="187" fill="#FECACA" font-size="12">Privacy firewall &amp; redaction</text>
+      <text x="434" y="187" text-anchor="end" fill="#F87171" font-size="11.5">local</text>
+
+      <!-- Stage 2 + 3 split -->
+      <rect x="20" y="208" width="208" height="36" rx="8" fill="#0F172A" stroke="#818CF8" stroke-opacity="0.45"/>
+      <text x="34" y="230" fill="#C7D2FE" font-size="11.5" font-weight="700">S2</text>
+      <text x="58" y="230" fill="#E2E8F0" font-size="11.5">Semantic / ONNX</text>
+      <text x="216" y="230" text-anchor="end" fill="#A5B4FC" font-size="10.5">offline</text>
+
+      <rect x="240" y="208" width="208" height="36" rx="8" fill="#0F172A" stroke="#F59E0B" stroke-opacity="0.45"/>
+      <text x="254" y="230" fill="#FDE68A" font-size="11.5" font-weight="700">S3</text>
+      <text x="278" y="230" fill="#E2E8F0" font-size="11.5">LLM fallback</text>
+      <text x="436" y="230" text-anchor="end" fill="#FBBF24" font-size="10.5">250 ms</text>
+    </g>
+  </g>
+</svg>

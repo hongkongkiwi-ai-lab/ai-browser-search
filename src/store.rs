@@ -115,9 +115,15 @@ impl Store {
         )
         .context("Failed to initialize SQLite schema")?;
 
+        crate::config::restrict_file_permissions(path);
+
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    fn lock_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn lookup_cache(&self, query_norm: &str) -> Option<CachedRoute> {
@@ -156,7 +162,7 @@ impl Store {
         rewritten_query: Option<&str>,
         source: &str,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO exact_cache (query_norm, route_id, target_url, rewritten_query, source, hits, updated_at)
@@ -172,6 +178,7 @@ impl Store {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn record_history(
         &self,
         query: &str,
@@ -183,7 +190,7 @@ impl Store {
         privacy_blocked: bool,
         limit: usize,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO history (query, stage, route_id, target_url, rewritten_query, latency_us, privacy_blocked, created_at)
@@ -199,42 +206,101 @@ impl Store {
                 now
             ],
         )?;
+        let last_id = conn.last_insert_rowid();
         let keep = limit.max(100) as i64;
-        conn.execute(
-            "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
-            params![keep],
-        )?;
+        // Prune efficiently using the primary key index, and only every 64 inserts
+        if last_id % 64 == 0 {
+            let cutoff = last_id - keep;
+            if cutoff > 0 {
+                conn.execute("DELETE FROM history WHERE id <= ?1", params![cutoff])?;
+            }
+        }
         Ok(())
     }
 
     pub fn recent_history(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
-        let conn = self.conn.lock().expect("store lock poisoned");
-        let mut stmt = conn.prepare(
-            "SELECT id, query, stage, route_id, target_url, rewritten_query, latency_us, privacy_blocked, created_at
-             FROM history ORDER BY id DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map(params![limit as i64], |r| {
-            Ok(HistoryEntry {
-                id: r.get(0)?,
-                query: r.get(1)?,
-                stage: r.get(2)?,
-                route_id: r.get(3)?,
-                target_url: r.get(4)?,
-                rewritten_query: r.get(5)?,
-                latency_us: r.get(6)?,
-                privacy_blocked: r.get::<_, i64>(7)? != 0,
-                created_at: r.get(8)?,
-            })
-        })?;
+        self.search_history(limit, None)
+    }
+
+    pub fn search_history(&self, limit: usize, filter: Option<&str>) -> Result<Vec<HistoryEntry>> {
+        let conn = self.lock_conn();
         let mut out = Vec::new();
-        for item in rows {
-            out.push(item?);
+        if let Some(q) = filter.map(str::trim).filter(|s| !s.is_empty()) {
+            let pat = format!("%{}%", q.to_lowercase());
+            let mut stmt = conn.prepare(
+                "SELECT id, query, stage, route_id, target_url, rewritten_query, latency_us, privacy_blocked, created_at
+                 FROM history
+                 WHERE lower(query) LIKE ?1 OR lower(route_id) LIKE ?1 OR lower(stage) LIKE ?1
+                 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![pat, limit as i64], |r| {
+                Ok(HistoryEntry {
+                    id: r.get(0)?,
+                    query: r.get(1)?,
+                    stage: r.get(2)?,
+                    route_id: r.get(3)?,
+                    target_url: r.get(4)?,
+                    rewritten_query: r.get(5)?,
+                    latency_us: r.get(6)?,
+                    privacy_blocked: r.get::<_, i64>(7)? != 0,
+                    created_at: r.get(8)?,
+                })
+            })?;
+            for item in rows {
+                out.push(item?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT id, query, stage, route_id, target_url, rewritten_query, latency_us, privacy_blocked, created_at
+                 FROM history ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map(params![limit as i64], |r| {
+                Ok(HistoryEntry {
+                    id: r.get(0)?,
+                    query: r.get(1)?,
+                    stage: r.get(2)?,
+                    route_id: r.get(3)?,
+                    target_url: r.get(4)?,
+                    rewritten_query: r.get(5)?,
+                    latency_us: r.get(6)?,
+                    privacy_blocked: r.get::<_, i64>(7)? != 0,
+                    created_at: r.get(8)?,
+                })
+            })?;
+            for item in rows {
+                out.push(item?);
+            }
         }
         Ok(out)
     }
 
+    pub fn cache_suggestions(&self, prefix: &str, limit: usize) -> Vec<(String, String)> {
+        let norm = normalize_query(prefix);
+        if norm.is_empty() {
+            return Vec::new();
+        }
+        let conn = self.lock_conn();
+        let pat = format!("{norm}%");
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT query_norm, route_id FROM exact_cache
+             WHERE query_norm LIKE ?1
+             ORDER BY hits DESC, updated_at DESC LIMIT ?2",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![pat, limit as i64], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                format!("Learned → {}", r.get::<_, String>(1)?),
+            ))
+        })
+        .ok()
+        .map(|iter| iter.filter_map(|x| x.ok()).collect())
+        .unwrap_or_default()
+    }
+
     pub fn clear_history(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         conn.execute("DELETE FROM history", [])?;
         Ok(())
     }
@@ -247,7 +313,7 @@ impl Store {
         target_url: &str,
     ) -> Result<()> {
         let norm = normalize_query(query);
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO corrections (query, wrong_route_id, correct_route_id, target_url, created_at)
@@ -273,7 +339,7 @@ impl Store {
     }
 
     pub fn list_exemplars(&self) -> Result<Vec<ExemplarEntry>> {
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         let mut stmt = conn.prepare(
             "SELECT id, text, route_id, source, created_at FROM exemplars ORDER BY id DESC LIMIT 500",
         )?;
@@ -294,12 +360,10 @@ impl Store {
     }
 
     pub fn recent_few_shots(&self, limit: usize) -> Vec<(String, String)> {
-        let Ok(conn) = self.conn.lock() else {
-            return Vec::new();
-        };
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT query, correct_route_id FROM corrections ORDER BY id DESC LIMIT ?1",
-        ) else {
+        let conn = self.lock_conn();
+        let Ok(mut stmt) = conn
+            .prepare("SELECT query, correct_route_id FROM corrections ORDER BY id DESC LIMIT ?1")
+        else {
             return Vec::new();
         };
         stmt.query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -309,7 +373,7 @@ impl Store {
     }
 
     pub fn stats(&self) -> Result<StatsSummary> {
-        let conn = self.conn.lock().expect("store lock poisoned");
+        let conn = self.lock_conn();
         let total_queries: i64 =
             conn.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))?;
         let privacy_blocks: i64 = conn.query_row(
@@ -374,4 +438,56 @@ pub fn normalize_query(q: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_search_and_cache_suggestions() {
+        let tmp = std::env::temp_dir().join(format!("qroute_store_{}.db", std::process::id()));
+        let store = Store::open(&tmp).unwrap();
+        store
+            .record_history(
+                "tokio async",
+                "stage1",
+                "github",
+                "https://github.com/tokio-rs/tokio",
+                None,
+                120,
+                false,
+                100,
+            )
+            .unwrap();
+        store
+            .record_history(
+                "rust borrow checker",
+                "stage2",
+                "perplexity",
+                "https://www.perplexity.ai",
+                None,
+                350,
+                false,
+                100,
+            )
+            .unwrap();
+        let filtered = store.search_history(10, Some("tokio")).unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].route_id, "github");
+
+        store
+            .upsert_cache(
+                "tokio docs",
+                "docs_rs",
+                "https://docs.rs/tokio",
+                None,
+                "correction",
+            )
+            .unwrap();
+        let sugg = store.cache_suggestions("tok", 5);
+        assert_eq!(sugg.len(), 1);
+        assert_eq!(sugg[0].0, "tokio docs");
+        let _ = std::fs::remove_file(&tmp);
+    }
 }

@@ -4,6 +4,35 @@ version = "0.1.0"
 edition = "2021"
 description = "Zero-hosting single-binary local smart search router with deterministic rules, local semantic matching, privacy firewall, and ultra-fast LLM fallback"
 license = "MIT"
+repository = "https://github.com/hongkongkiwi-ai-lab/ai-browser-search"
+readme = "README.md"
+keywords = ["search", "router", "bookmarks", "bangs", "cli"]
+categories = ["command-line-utilities", "web-programming"]
+exclude = [
+    ".github/",
+    ".editorconfig",
+    ".rustfmt.toml",
+    ".dockerignore",
+    "assets/",
+    "Containerfile",
+    "docker/",
+    "extension/",
+    "flake.lock",
+    "flake.nix",
+    "justfile",
+    "packaging/",
+    "rust-toolchain.toml",
+]
+default-run = "qroute"
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[[bin]]
+name = "qroute"
+path = "src/main.rs"
 
 [features]
 default = []
@@ -43,3 +72,6 @@ tokenizers = { version = "0.21", optional = true, default-features = false, feat
 lto = "thin"
 strip = "symbols"
 codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"

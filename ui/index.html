@@ -46,7 +46,8 @@
       <section class="panel" id="tab-history">
         <div class="panel-head">
           <h2>Recent Queries</h2>
-          <div>
+          <div class="panel-actions">
+            <input id="historyFilter" type="search" placeholder="Filter history…" autocomplete="off" />
             <button class="btn-sec" id="refreshHistory">Refresh</button>
             <button class="btn-danger" id="clearHistory">Clear</button>
           </div>
@@ -63,13 +64,30 @@
 
       <section class="panel" id="tab-routes">
         <div class="panel-head">
-          <h2>Configured Routes</h2>
-          <span class="meta" id="routesMeta"></span>
+          <div>
+            <h2>Configured Routes</h2>
+            <span class="meta" id="routesMeta"></span>
+          </div>
         </div>
+        <form id="addRouteForm" class="route-form card">
+          <input id="rId" type="text" placeholder="id (e.g. linear_docs)" required />
+          <input id="rName" type="text" placeholder="Name" required />
+          <input id="rBangs" type="text" placeholder="Bangs (comma-sep, e.g. ld)" />
+          <select id="rCategory">
+            <option value="search">search</option>
+            <option value="ai">ai</option>
+            <option value="nav">nav</option>
+            <option value="tool">tool</option>
+            <option value="media">media</option>
+          </select>
+          <input id="rUrl" type="url" placeholder="https://example.com/search?q={query}" required />
+          <button type="submit">Add Route</button>
+        </form>
+        <div id="routeMsg" class="msg"></div>
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>ID</th><th>Name</th><th>Bangs</th><th>Category</th><th>URL Template</th></tr>
+              <tr><th>ID</th><th>Name</th><th>Bangs</th><th>Category</th><th>URL Template</th><th>Action</th></tr>
             </thead>
             <tbody id="routesBody"></tbody>
           </table>

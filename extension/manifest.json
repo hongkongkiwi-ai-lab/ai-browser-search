@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "qroute — Quick Route Correction",
+  "version": "0.1.0",
+  "description": "Press Alt+R to inspect and correct your last routed qroute query.",
+  "permissions": ["tabs"],
+  "host_permissions": ["http://127.0.0.1:4190/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "correct-last-route": {
+      "suggested_key": {
+        "default": "Alt+R"
+      },
+      "description": "Open qroute Inspector for the most recent query"
+    }
+  }
+}

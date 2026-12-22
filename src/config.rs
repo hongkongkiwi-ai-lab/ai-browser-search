@@ -218,11 +218,18 @@ impl LlmConfig {
     }
 
     pub fn is_local(&self) -> bool {
-        if self.provider == "ollama" {
-            return true;
-        }
         let ep = self.resolved_endpoint();
-        ep.contains("127.0.0.1") || ep.contains("localhost") || ep.contains("[::1]")
+        let Ok(url) = url::Url::parse(&ep) else {
+            return false;
+        };
+        let Some(host) = url.host() else {
+            return false;
+        };
+        match host {
+            url::Host::Ipv4(ip) => ip.is_loopback(),
+            url::Host::Ipv6(ip) => ip.is_loopback(),
+            url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+        }
     }
 }
 
@@ -333,7 +340,8 @@ pub fn default_routes() -> Vec<RouteConfig> {
             fallback_url: Some("https://www.perplexity.ai".into()),
             patterns: vec![],
             aliases: vec![],
-            description: "AI answer engine for complex questions, comparisons, and explanations".into(),
+            description: "AI answer engine for complex questions, comparisons, and explanations"
+                .into(),
             examples: vec![
                 "why is rust borrow checker rejecting mutable ref in loop".into(),
                 "compare postgres vs sqlite for single node apps".into(),
@@ -412,7 +420,11 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "Rust crate documentation on docs.rs".into(),
-            examples: vec!["rusqlite crate docs".into(), "axum router documentation".into(), "serde deserialize rust docs".into()],
+            examples: vec![
+                "rusqlite crate docs".into(),
+                "axum router documentation".into(),
+                "serde deserialize rust docs".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -426,7 +438,11 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "JavaScript, TypeScript, CSS, HTML, and Web API documentation".into(),
-            examples: vec!["mdn fetch api".into(), "css grid template columns mdn".into(), "abortcontroller web api".into()],
+            examples: vec![
+                "mdn fetch api".into(),
+                "css grid template columns mdn".into(),
+                "abortcontroller web api".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -482,7 +498,10 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "Videos, tutorials, talks, and music on YouTube".into(),
-            examples: vec!["jonhoo rust streams video".into(), "conference talk distributed systems".into()],
+            examples: vec![
+                "jonhoo rust streams video".into(),
+                "conference talk distributed systems".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -496,7 +515,10 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "Encyclopedia articles, history, biographies, and definitions".into(),
-            examples: vec!["shannon entropy wikipedia".into(), "history of tcp ip".into()],
+            examples: vec![
+                "shannon entropy wikipedia".into(),
+                "history of tcp ip".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -510,7 +532,10 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "Hacker News discussions and Show HN launches".into(),
-            examples: vec!["show hn local search router".into(), "sqlite production hacker news".into()],
+            examples: vec![
+                "show hn local search router".into(),
+                "sqlite production hacker news".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -538,7 +563,10 @@ pub fn default_routes() -> Vec<RouteConfig> {
             patterns: vec![],
             aliases: vec![],
             description: "Maps, directions, addresses, and local places".into(),
-            examples: vec!["coffee near shibuya station".into(), "directions to sfo airport".into()],
+            examples: vec![
+                "coffee near shibuya station".into(),
+                "directions to sfo airport".into(),
+            ],
             rewrite_query: true,
             skip_semantic: false,
         },
@@ -632,8 +660,9 @@ impl CompiledConfig {
                 alias_to_route.insert(a.to_lowercase(), idx);
             }
             for pat in &r.patterns {
-                let regex = Regex::new(pat)
-                    .with_context(|| format!("Invalid regex pattern '{pat}' in route '{}'", r.id))?;
+                let regex = Regex::new(pat).with_context(|| {
+                    format!("Invalid regex pattern '{pat}' in route '{}'", r.id)
+                })?;
                 patterns.push(CompiledPattern {
                     regex,
                     route_idx: idx,
@@ -725,15 +754,123 @@ pub fn load_or_create_config(path: &Path) -> Result<(Config, bool)> {
     Ok((cfg, false))
 }
 
-pub fn write_config(path: &Path, cfg: &Config) -> Result<()> {
+pub fn restrict_file_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(path, perms);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+pub fn write_text_atomic(path: &Path, text: &str, private: bool) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .with_context(|| format!("Failed to create config dir {}", parent.display()))?;
+            .with_context(|| format!("Failed to create dir {}", parent.display()))?;
     }
-    let toml_text = toml::to_string_pretty(cfg).context("Failed to serialize config to TOML")?;
-    std::fs::write(path, toml_text)
-        .with_context(|| format!("Failed to write config at {}", path.display()))?;
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    std::fs::write(&tmp, text)
+        .with_context(|| format!("Failed to write temp file {}", tmp.display()))?;
+    if private {
+        restrict_file_permissions(&tmp);
+    }
+    std::fs::rename(&tmp, path).with_context(|| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Failed to rename {} -> {}", tmp.display(), path.display())
+    })?;
     Ok(())
+}
+
+pub fn write_config(path: &Path, cfg: &Config) -> Result<()> {
+    let toml_text = toml::to_string_pretty(cfg).context("Failed to serialize config to TOML")?;
+    let has_key = cfg
+        .llm
+        .api_key
+        .as_deref()
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false);
+    write_text_atomic(path, &toml_text, has_key)
+        .with_context(|| format!("Failed to write config at {}", path.display()))
+}
+
+pub const REDACTED_API_KEY: &str = "***REDACTED***";
+
+/// Masks a plaintext `api_key = "..."` line inside `[llm]` for HTTP responses
+/// while keeping all comments and formatting intact.
+pub fn mask_api_key_in_toml(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_llm = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_llm = trimmed == "[llm]";
+            out.push(line.to_string());
+            continue;
+        }
+        if in_llm {
+            if let Some((lhs, rhs)) = line.split_once('=') {
+                if lhs.trim() == "api_key" {
+                    let val = rhs.trim().trim_matches('"').trim_matches('\'');
+                    if !val.is_empty() && val != REDACTED_API_KEY {
+                        out.push(format!("{lhs}= \"{REDACTED_API_KEY}\""));
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    let mut joined = out.join("\n");
+    if text.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+/// If the incoming TOML contains the masked sentinel for `llm.api_key`, restore
+/// the existing key from disk without disturbing formatting or comments.
+pub fn restore_api_key_if_masked(incoming: &str, existing_on_disk: &str) -> String {
+    if !incoming.contains(REDACTED_API_KEY) {
+        return incoming.to_string();
+    }
+    let existing_key = toml::from_str::<Config>(existing_on_disk)
+        .ok()
+        .and_then(|c| c.llm.api_key);
+    let Some(real_key) = existing_key.filter(|k| !k.trim().is_empty()) else {
+        return incoming.to_string();
+    };
+    let escaped = real_key.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut out = Vec::new();
+    let mut in_llm = false;
+    for line in incoming.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_llm = trimmed == "[llm]";
+            out.push(line.to_string());
+            continue;
+        }
+        if in_llm {
+            if let Some((lhs, rhs)) = line.split_once('=') {
+                if lhs.trim() == "api_key"
+                    && rhs.trim().trim_matches('"').trim_matches('\'') == REDACTED_API_KEY
+                {
+                    out.push(format!("{lhs}= \"{escaped}\""));
+                    continue;
+                }
+            }
+        }
+        out.push(line.to_string());
+    }
+    let mut joined = out.join("\n");
+    if incoming.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
 }
 
 pub fn render_url_template(
@@ -742,40 +879,58 @@ pub fn render_url_template(
     named_captures: &HashMap<String, String>,
 ) -> String {
     let trimmed = query.trim();
-    let encoded_query = urlencoding::encode(trimmed);
-    let mut out = template
-        .replace("{query}", &encoded_query)
-        .replace("{raw_query}", trimmed);
-
-    // Multi-arg Trovu-style placeholders: {1}, {2}, ..., {rest}
+    let encoded_query = urlencoding::encode(trimmed).into_owned();
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+
+    // Determine highest positional arg used so {rest} excludes consumed args.
     let mut max_pos = 0usize;
     for i in 1..=9 {
         let marker = format!("{{{i}}}");
-        if out.contains(&marker) {
+        if template.contains(&marker) {
             max_pos = max_pos.max(i);
-            let val = tokens.get(i - 1).copied().unwrap_or("");
-            out = out.replace(&marker, &urlencoding::encode(val));
         }
-    }
-    if out.contains("{rest}") {
-        let rest = if tokens.len() > max_pos {
-            tokens[max_pos..].join(" ")
-        } else {
-            String::new()
-        };
-        out = out.replace("{rest}", &urlencoding::encode(&rest));
     }
 
-    for (k, v) in named_captures {
-        let marker = format!("{{{k}}}");
-        if out.contains(&marker) {
-            out = out.replace(&marker, &urlencoding::encode(v));
+    // Single-pass placeholder substitution prevents substituted values (e.g. raw_query)
+    // from being re-interpreted as template placeholders.
+    let mut out = String::with_capacity(template.len() + encoded_query.len());
+    let chars: Vec<char> = template.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') {
+                let key: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                let replacement: Option<String> = if key == "query" {
+                    Some(encoded_query.clone())
+                } else if key == "raw_query" {
+                    Some(trimmed.to_string())
+                } else if key == "rest" {
+                    let rest = if tokens.len() > max_pos {
+                        tokens[max_pos..].join(" ")
+                    } else {
+                        String::new()
+                    };
+                    Some(urlencoding::encode(&rest).into_owned())
+                } else if key.len() == 1 && ('1'..='9').contains(&key.chars().next().unwrap()) {
+                    let idx = key.parse::<usize>().unwrap() - 1;
+                    let val = tokens.get(idx).copied().unwrap_or("");
+                    Some(urlencoding::encode(val).into_owned())
+                } else if let Some(raw_name) = key.strip_prefix("raw_") {
+                    named_captures.get(raw_name).cloned()
+                } else {
+                    named_captures
+                        .get(&key)
+                        .map(|v| urlencoding::encode(v).into_owned())
+                };
+                if let Some(rep) = replacement {
+                    out.push_str(&rep);
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
         }
-        let raw_marker = format!("{{raw_{k}}}");
-        if out.contains(&raw_marker) {
-            out = out.replace(&raw_marker, v);
-        }
+        out.push(chars[i]);
+        i += 1;
     }
     out
 }
@@ -783,19 +938,20 @@ pub fn render_url_template(
 pub fn spawn_config_watcher(
     path: PathBuf,
     shared: Arc<RwLock<Arc<CompiledConfig>>>,
+    store: Arc<crate::store::Store>,
+    semantic: Arc<RwLock<Arc<crate::pipeline::stage2_embed::SemanticIndex>>>,
+    bookmarks: Arc<RwLock<Arc<Vec<crate::importers::bookmarks::BookmarkItem>>>>,
 ) -> Result<RecommendedWatcher> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(8);
     let watch_path = path.clone();
 
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-        match res {
-            Ok(ev) => {
-                if ev.kind.is_modify() || ev.kind.is_create() {
-                    let _ = tx.try_send(());
-                }
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| match res {
+        Ok(ev) => {
+            if ev.kind.is_modify() || ev.kind.is_create() {
+                let _ = tx.try_send(());
             }
-            Err(e) => warn!("Config watch error: {e}"),
         }
+        Err(e) => warn!("Config watch error: {e}"),
     })
     .context("Failed to initialize config file watcher")?;
 
@@ -813,9 +969,31 @@ pub fn spawn_config_watcher(
                 Ok(text) => match toml::from_str::<Config>(&text) {
                     Ok(cfg) => match CompiledConfig::compile(cfg) {
                         Ok(compiled) => {
-                            let mut guard = shared.write().await;
-                            *guard = Arc::new(compiled);
-                            info!("Hot-reloaded config from {}", watch_path.display());
+                            let compiled = Arc::new(compiled);
+                            {
+                                let mut guard = shared.write().await;
+                                *guard = compiled.clone();
+                            }
+                            let exemplars = store.list_exemplars().unwrap_or_default();
+                            let new_sem =
+                                Arc::new(crate::pipeline::stage2_embed::SemanticIndex::build(
+                                    &compiled, &exemplars,
+                                ));
+                            {
+                                let mut guard = semantic.write().await;
+                                *guard = new_sem;
+                            }
+                            let new_bm = Arc::new(crate::importers::bookmarks::load_all_bookmarks(
+                                &compiled.raw.bookmarks,
+                            ));
+                            {
+                                let mut guard = bookmarks.write().await;
+                                *guard = new_bm;
+                            }
+                            info!(
+                                "Hot-reloaded config, semantic index, and bookmarks from {}",
+                                watch_path.display()
+                            );
                         }
                         Err(e) => error!("Config reload validation failed: {e}"),
                     },
@@ -827,4 +1005,57 @@ pub fn spawn_config_watcher(
     });
 
     Ok(watcher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_local_rejects_spoofed_subdomains() {
+        let mut llm = LlmConfig {
+            provider: "openai".into(),
+            endpoint: Some("https://localhost.attacker.example/v1".into()),
+            ..Default::default()
+        };
+        assert!(!llm.is_local());
+
+        llm.endpoint = Some("https://attacker.example/?localhost".into());
+        assert!(!llm.is_local());
+
+        llm.endpoint = Some("http://127.0.0.1:11434/v1/chat/completions".into());
+        assert!(llm.is_local());
+
+        llm.endpoint = Some("http://[::1]:11434/v1/chat/completions".into());
+        assert!(llm.is_local());
+
+        llm.endpoint = Some("http://localhost:8080/v1/chat/completions".into());
+        assert!(llm.is_local());
+    }
+
+    #[test]
+    fn render_url_template_is_single_pass() {
+        let mut caps = HashMap::new();
+        caps.insert("repo".into(), "foo".into());
+        let url = render_url_template(
+            "https://example.com/?q={raw_query}&r={repo}&p={1}",
+            "{1} {repo}",
+            &caps,
+        );
+        // {raw_query} must NOT be re-substituted with {repo} or {1}
+        assert!(url.contains("?q={1} {repo}&r=foo&p="));
+    }
+
+    #[test]
+    fn mask_and_restore_api_key_preserves_comments() {
+        let src = "# top comment\n[llm]\nprovider = \"groq\"\napi_key = \"gsk_supersecret123\"\n";
+        let masked = mask_api_key_in_toml(src);
+        assert!(!masked.contains("gsk_supersecret123"));
+        assert!(masked.contains(REDACTED_API_KEY));
+        assert!(masked.contains("# top comment"));
+
+        let restored = restore_api_key_if_masked(&masked, src);
+        assert!(restored.contains("gsk_supersecret123"));
+        assert!(restored.contains("# top comment"));
+    }
 }

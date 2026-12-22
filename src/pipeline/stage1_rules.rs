@@ -27,15 +27,24 @@ pub fn run(
     }
     let norm = normalize_query(q);
 
-    // 1. SQLite exact/correction cache
+    // 1. SQLite exact/correction cache (skip stale entries pointing to deleted routes)
     if let Some(hit) = store.lookup_cache(&norm) {
-        return Some(Stage1Hit {
-            reason: "exact_cache",
-            route_id: hit.route_id,
-            url: hit.target_url,
-            rewritten_query: hit.rewritten_query,
-            score: None,
-        });
+        let valid_route = cfg.route_by_id.contains_key(&hit.route_id)
+            || hit.route_id.starts_with("bookmark:")
+            || hit.route_id.starts_with("bang:")
+            || hit.route_id == "custom"
+            || hit.route_id == "direct_url";
+        let valid_url =
+            hit.target_url.starts_with("http://") || hit.target_url.starts_with("https://");
+        if valid_route && valid_url {
+            return Some(Stage1Hit {
+                reason: "exact_cache",
+                route_id: hit.route_id,
+                url: hit.target_url,
+                rewritten_query: hit.rewritten_query,
+                score: None,
+            });
+        }
     }
 
     // 2. Exact route alias (e.g. "linear" -> linear fallback_url)
@@ -96,7 +105,7 @@ pub fn run(
         for bm in bookmarks {
             let hay = Utf32Str::new(&bm.title, &mut buf);
             if let Some(score) = pattern.score(hay, &mut matcher) {
-                if best.map_or(true, |(bs, _)| score > bs) {
+                if best.is_none_or(|(bs, _)| score > bs) {
                     best = Some((score, bm));
                 }
             }
@@ -145,17 +154,78 @@ pub fn fuzzy_suggestions(
         }
     }
 
-    for bm in bookmarks.iter().take(4000) {
+    for bm in bookmarks {
         let hay = Utf32Str::new(&bm.title, &mut buf);
         if let Some(s) = pattern.score(hay, &mut matcher) {
             scored.push((s, bm.title.clone(), bm.url.clone()));
+            continue;
+        }
+        // Also match bookmark URL/domain for queries like "grafana" or "docs.rs"
+        let url_hay = Utf32Str::new(&bm.url, &mut buf);
+        if let Some(s) = pattern.score(url_hay, &mut matcher) {
+            scored.push((s.saturating_sub(8), bm.title.clone(), bm.url.clone()));
         }
     }
 
-    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.sort_by_key(|b| std::cmp::Reverse(b.0));
     scored
         .into_iter()
         .take(limit)
         .map(|(_, text, desc)| (text, desc))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[test]
+    fn skips_stale_exact_cache_entry_for_deleted_route() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let tmp = std::env::temp_dir().join(format!("qroute_s1_test_{}.db", std::process::id()));
+        let store = Store::open(&tmp).unwrap();
+        store
+            .upsert_cache(
+                "my stale query",
+                "nonexistent_route",
+                "https://example.com",
+                None,
+                "correction",
+            )
+            .unwrap();
+        assert!(run("my stale query", &cfg, &store, &[]).is_none());
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn regex_and_bookmark_matching() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let tmp = std::env::temp_dir().join(format!("qroute_s1_re_{}.db", std::process::id()));
+        let store = Store::open(&tmp).unwrap();
+        let bms = vec![BookmarkItem {
+            title: "Grafana Dashboard".into(),
+            title_lower: "grafana dashboard".into(),
+            url: "https://grafana.internal.example".into(),
+            browser: "chrome".into(),
+        }];
+        let h = run("ENG-42", &cfg, &store, &bms).unwrap();
+        assert_eq!(h.route_id, "linear");
+        let hb = run("Grafana Dashboard", &cfg, &store, &bms).unwrap();
+        assert_eq!(hb.reason, "exact_bookmark");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn fuzzy_suggestions_match_url_domain() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let bms = vec![BookmarkItem {
+            title: "Metrics Home".into(),
+            title_lower: "metrics home".into(),
+            url: "https://prometheus.example.org".into(),
+            browser: "chrome".into(),
+        }];
+        let sugg = fuzzy_suggestions("prometheus", &cfg, &bms, 5);
+        assert!(sugg.iter().any(|(label, _)| label.contains("Metrics Home")));
+    }
 }

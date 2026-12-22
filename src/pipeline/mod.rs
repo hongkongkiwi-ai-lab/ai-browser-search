@@ -215,8 +215,7 @@ pub async fn route_query(raw_query: &str, deps: PipelineDeps<'_>, allow_llm: boo
                     .map(str::trim)
                     .filter(|s| !s.is_empty() && route.rewrite_query)
                     .unwrap_or(q);
-                let target_url =
-                    render_url_template(&route.url_template, effective_q, &hit.params);
+                let target_url = render_url_template(&route.url_template, effective_q, &hit.params);
                 timings.push(StageTiming {
                     stage: "stage3".into(),
                     elapsed_us: t3_us,
@@ -280,5 +279,82 @@ pub async fn route_query(raw_query: &str, deps: PipelineDeps<'_>, allow_llm: boo
         llm_error,
         total_us: start_all.elapsed().as_micros() as u64,
         timings,
+    }
+}
+
+#[cfg(test)]
+mod eval_tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// Golden routing evaluation harness covering Stage 0, Stage 1, Privacy Firewall, and Stage 2.
+    #[tokio::test]
+    async fn golden_routing_eval() {
+        let cfg = CompiledConfig::compile(Config::default()).unwrap();
+        let tmp = std::env::temp_dir().join(format!("qroute_eval_{}.db", std::process::id()));
+        let store = Store::open(&tmp).unwrap();
+        let bangs = BangMap::default();
+        let semantic = SemanticIndex::build(&cfg, &[]);
+        let llm = LlmClient::new();
+
+        let cases = [
+            ("\\rust async", "stage0", "google"),
+            ("why is rust async?", "stage0", "perplexity"),
+            ("localhost:3000/metrics", "stage0", "direct_url"),
+            ("!gh tokio-rs/axum", "stage0", "github"),
+            ("tokio-rs/axum", "stage1", "github_repo"),
+            ("ENG-123", "stage1", "linear"),
+            ("!tr en ja hello", "stage0", "translate"),
+            (
+                "why is rust borrow checker rejecting mutable ref in loop",
+                "stage2",
+                "perplexity",
+            ),
+        ];
+
+        for (q, want_stage, want_route) in cases {
+            let trace = route_query(
+                q,
+                PipelineDeps {
+                    cfg: &cfg,
+                    store: &store,
+                    bangs: &bangs,
+                    bookmarks: &[],
+                    semantic: &semantic,
+                    llm: &llm,
+                },
+                false,
+            )
+            .await;
+            assert_eq!(
+                trace.stage, want_stage,
+                "query '{q}' stage mismatch: {:?}",
+                trace
+            );
+            assert_eq!(
+                trace.route_id, want_route,
+                "query '{q}' route mismatch: {:?}",
+                trace
+            );
+        }
+
+        // Privacy firewall must block secret queries
+        let priv_trace = route_query(
+            "debug sk-1234567890abcdefghij12345",
+            PipelineDeps {
+                cfg: &cfg,
+                store: &store,
+                bangs: &bangs,
+                bookmarks: &[],
+                semantic: &semantic,
+                llm: &llm,
+            },
+            true,
+        )
+        .await;
+        assert!(priv_trace.privacy.blocked);
+        assert_eq!(priv_trace.reason, "privacy_safe_web_fallback");
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

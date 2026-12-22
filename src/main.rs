@@ -21,7 +21,7 @@ use pipeline::{route_query, PipelineDeps};
 use server::{build_router, AppState};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::Store;
 use tokio::sync::RwLock;
@@ -112,9 +112,15 @@ enum ModelAction {
 
 #[derive(Subcommand)]
 enum ImportSource {
-    Bangs { file: PathBuf },
+    Bangs {
+        file: PathBuf,
+    },
     Bookmarks,
-    Raycast { file: PathBuf, #[arg(long)] write: bool },
+    Raycast {
+        file: PathBuf,
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -169,10 +175,19 @@ async fn main() -> Result<()> {
                 return Ok(());
             }
             for item in items {
-                let priv_flag = if item.privacy_blocked { " [PRIVACY]" } else { "" };
+                let priv_flag = if item.privacy_blocked {
+                    " [PRIVACY]"
+                } else {
+                    ""
+                };
                 println!(
                     "{:>6} µs | {:<8} | {:<14} | {}{} -> {}",
-                    item.latency_us, item.stage, item.route_id, item.query, priv_flag, item.target_url
+                    item.latency_us,
+                    item.stage,
+                    item.route_id,
+                    item.query,
+                    priv_flag,
+                    item.target_url
                 );
             }
             Ok(())
@@ -215,7 +230,10 @@ async fn main() -> Result<()> {
                     write_config(&cfg_path, &cfg)?;
                     println!("Updated {}", cfg_path.display());
                 } else {
-                    println!("Run again with --write to append them to {}", cfg_path.display());
+                    println!(
+                        "Run again with --write to append them to {}",
+                        cfg_path.display()
+                    );
                 }
                 Ok(())
             }
@@ -281,22 +299,42 @@ async fn run_serve(
         .with_context(|| format!("Invalid bind address '{bind}:{port}'"))?;
 
     let shared_cfg = Arc::new(RwLock::new(compiled.clone()));
-    let _watcher = match spawn_config_watcher(cfg_path.clone(), shared_cfg.clone()) {
+    let bm_paths = discover_bookmark_paths(&compiled.raw.bookmarks);
+    let shared_bookmarks = Arc::new(RwLock::new(Arc::new(bookmarks)));
+    let shared_semantic = Arc::new(RwLock::new(Arc::new(semantic)));
+
+    let _cfg_watcher = match spawn_config_watcher(
+        cfg_path.clone(),
+        shared_cfg.clone(),
+        store.clone(),
+        shared_semantic.clone(),
+        shared_bookmarks.clone(),
+    ) {
         Ok(w) => Some(w),
         Err(e) => {
             warn!("Config hot-reload disabled: {e}");
             None
         }
     };
+    let _bm_watcher = importers::bookmarks::spawn_bookmarks_watcher(
+        shared_cfg.clone(),
+        shared_bookmarks.clone(),
+        bm_paths,
+    );
 
+    let (bm_count, sem_engine) = {
+        let b = shared_bookmarks.read().await.len();
+        let e = shared_semantic.read().await.engine_name();
+        (b, e)
+    };
     info!(
         "qroute v{} listening on http://{} ({} routes, {} bangs, {} bookmarks, semantic={})",
         env!("CARGO_PKG_VERSION"),
         addr,
         compiled.raw.routes.len(),
         bangs.len(),
-        bookmarks.len(),
-        semantic.engine_name()
+        bm_count,
+        sem_engine
     );
     info!("Browser search URL: http://{addr}/?q=%s");
     info!("Inspector Web UI:   http://{addr}/");
@@ -306,8 +344,8 @@ async fn run_serve(
         cfg: shared_cfg,
         store,
         bangs,
-        bookmarks: Arc::new(RwLock::new(bookmarks)),
-        semantic: Arc::new(RwLock::new(semantic)),
+        bookmarks: shared_bookmarks,
+        semantic: shared_semantic,
         llm,
     };
 
@@ -323,8 +361,8 @@ async fn run_serve(
 }
 
 async fn run_test(
-    cfg_path: &PathBuf,
-    db_path: &PathBuf,
+    cfg_path: &Path,
+    db_path: &Path,
     query: &str,
     as_json: bool,
     allow_llm: bool,
@@ -333,7 +371,7 @@ async fn run_test(
     let compiled = CompiledConfig::compile(raw_cfg)?;
     let store = Store::open(db_path)?;
     let bangs = BangMap::load_with_builtins(&default_bangs_path());
-    let bookmarks = load_all_bookmarks(&compiled.bookmarks_ref());
+    let bookmarks = load_all_bookmarks(compiled.bookmarks_ref());
     let exemplars = store.list_exemplars().unwrap_or_default();
     let semantic = SemanticIndex::build(&compiled, &exemplars);
     let llm = LlmClient::new();
@@ -358,7 +396,10 @@ async fn run_test(
     }
 
     println!("Query:       {}", trace.query);
-    println!("Route:       {} ({} — {})", trace.route_id, trace.stage, trace.reason);
+    println!(
+        "Route:       {} ({} — {})",
+        trace.route_id, trace.stage, trace.reason
+    );
     println!("Target URL:  {}", trace.target_url);
     if let Some(rw) = &trace.rewritten_query {
         println!("Rewritten:   {rw}");
@@ -371,7 +412,11 @@ async fn run_test(
             "clean".into()
         }
     );
-    println!("Total time:  {} µs ({:.2} ms)", trace.total_us, trace.total_us as f64 / 1000.0);
+    println!(
+        "Total time:  {} µs ({:.2} ms)",
+        trace.total_us,
+        trace.total_us as f64 / 1000.0
+    );
     println!("Stages:");
     for st in &trace.timings {
         println!("  - {:<8} {:>6} µs  {}", st.stage, st.elapsed_us, st.result);
@@ -382,7 +427,10 @@ async fn run_test(
             trace.semantic_engine, trace.semantic_margin
         );
         for c in &trace.semantic_candidates {
-            println!("  - {:<14} {:.3}  \"{}\"", c.route_id, c.score, c.matched_text);
+            println!(
+                "  - {:<14} {:.3}  \"{}\"",
+                c.route_id, c.score, c.matched_text
+            );
         }
     }
     if let Some(skip) = &trace.llm_skipped_reason {
@@ -395,8 +443,8 @@ async fn run_test(
 }
 
 fn run_fix(
-    cfg_path: &PathBuf,
-    db_path: &PathBuf,
+    cfg_path: &Path,
+    db_path: &Path,
     route_id: &str,
     query_override: Option<String>,
 ) -> Result<()> {
@@ -420,13 +468,11 @@ fn run_fix(
 
     let target_url = render_url_template(&route.url_template, &query, &HashMap::new());
     store.record_correction(&query, wrong.as_deref(), route_id, &target_url)?;
-    println!(
-        "Learned correction: \"{query}\" -> {route_id} ({target_url})"
-    );
+    println!("Learned correction: \"{query}\" -> {route_id} ({target_url})");
     Ok(())
 }
 
-async fn run_doctor(cfg_path: &PathBuf, db_path: &PathBuf) -> Result<()> {
+async fn run_doctor(cfg_path: &Path, db_path: &Path) -> Result<()> {
     println!("qroute doctor (v{})", env!("CARGO_PKG_VERSION"));
     let (raw_cfg, created) = load_or_create_config(cfg_path)?;
     println!(
@@ -443,7 +489,11 @@ async fn run_doctor(cfg_path: &PathBuf, db_path: &PathBuf) -> Result<()> {
 
     let bm_paths = discover_bookmark_paths(&compiled.raw.bookmarks);
     let bm_count = load_all_bookmarks(&compiled.raw.bookmarks).len();
-    println!("Bookmarks:  {} unique items across {} browser file(s)", bm_count, bm_paths.len());
+    println!(
+        "Bookmarks:  {} unique items across {} browser file(s)",
+        bm_count,
+        bm_paths.len()
+    );
 
     let llm = &compiled.raw.llm;
     let key_status = if llm.is_local() {
@@ -468,20 +518,18 @@ async fn run_doctor(cfg_path: &PathBuf, db_path: &PathBuf) -> Result<()> {
         .await
     {
         Ok(r) if r.status().is_success() => {
-            println!("Daemon:     RUNNING at http://127.0.0.1:{}", compiled.raw.server.port);
+            println!(
+                "Daemon:     RUNNING at http://127.0.0.1:{}",
+                compiled.raw.server.port
+            );
         }
         _ => {
-            println!(
-                "Daemon:     NOT RUNNING (start with `qroute serve` or `qroute install`)"
-            );
+            println!("Daemon:     NOT RUNNING (start with `qroute serve` or `qroute install`)");
         }
     }
 
     println!("\nBrowser search engine URL:");
-    println!(
-        "  http://127.0.0.1:{}/?q=%s",
-        compiled.raw.server.port
-    );
+    println!("  http://127.0.0.1:{}/?q=%s", compiled.raw.server.port);
     println!(
         "Suggestions URL (OpenSearch):\n  http://127.0.0.1:{}/suggest?q=%s",
         compiled.raw.server.port

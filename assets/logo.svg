@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="qroute logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1120"/>
+      <stop offset="55%" stop-color="#111C31"/>
+      <stop offset="100%" stop-color="#090D18"/>
+    </linearGradient>
+    <radialGradient id="glowTL" cx="24%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBR" cx="80%" cy="78%" r="55%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.6"/>
+      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.5"/>
+    </linearGradient>
+    <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="amberGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#bg)"/>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#glowTL)"/>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#glowBR)"/>
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="none" stroke="url(#borderGrad)" stroke-width="4"/>
+
+  <!-- Subtle compass orbit ring -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#1E293B" stroke-width="2" stroke-dasharray="8 12"/>
+  <circle cx="256" cy="256" r="126" fill="none" stroke="#1E293B" stroke-width="1.5" stroke-opacity="0.7"/>
+
+  <!-- Search ring (input) -->
+  <circle cx="152" cy="256" r="46" fill="#0B1120" stroke="#38BDF8" stroke-width="16"/>
+  <line x1="118" y1="290" x2="88" y2="320" stroke="#38BDF8" stroke-width="16" stroke-linecap="round"/>
+
+  <!-- Branching routing paths -->
+  <path d="M198 242 C244 242, 248 156, 316 156 L380 156" fill="none" stroke="url(#emeraldGrad)" stroke-width="16" stroke-linecap="round"/>
+  <path d="M198 256 L388 256" fill="none" stroke="url(#cyanGrad)" stroke-width="16" stroke-linecap="round"/>
+  <path d="M198 270 C244 270, 248 356, 316 356 L372 356" fill="none" stroke="url(#amberGrad)" stroke-width="16" stroke-linecap="round"/>
+
+  <!-- Destination nodes -->
+  <circle cx="388" cy="156" r="22" fill="#10B981"/>
+  <circle cx="388" cy="156" r="9" fill="#ECFDF5"/>
+
+  <circle cx="400" cy="256" r="24" fill="#38BDF8"/>
+  <circle cx="400" cy="256" r="10" fill="#E0F2FE"/>
+
+  <circle cx="380" cy="356" r="22" fill="#F59E0B"/>
+  <circle cx="380" cy="356" r="9" fill="#FFFBEB"/>
+</svg>

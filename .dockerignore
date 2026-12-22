@@ -1,0 +1,14 @@
+.git/
+.github/
+target/
+target-release/
+dist/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.key
+*.pem
+.DS_Store
+.env
+.env.*

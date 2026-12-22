@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/hongkongkiwi-ai-lab/ai-browser-search/security/advisories/new
+    about: Report security vulnerabilities privately. Never post API keys, search history, or local profile paths in public issues.
+  - name: Documentation & Troubleshooting
+    url: https://github.com/hongkongkiwi-ai-lab/ai-browser-search/blob/main/README.md#troubleshooting
+    about: Review browser setup, daemon install, privacy firewall, and Stage 3 LLM troubleshooting steps.

@@ -131,7 +131,7 @@ impl LlmClient {
             routes_desc.join("\n")
         );
 
-        let body = json!({
+        let mut body = json!({
             "model": model,
             "temperature": 0.0,
             "max_tokens": 120,
@@ -142,23 +142,42 @@ impl LlmClient {
             ]
         });
 
-        let mut req = self.http.post(&endpoint).timeout(timeout).json(&body);
-        if let Some(key) = api_key {
-            req = req.bearer_auth(key);
-        }
-
-        let resp = match req.send().await {
+        let mut resp = match self
+            .send_chat(&endpoint, timeout, api_key.as_deref(), &body)
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
+                let reason = if e.is_timeout() {
+                    "llm_timeout"
+                } else if e.is_connect() {
+                    "llm_connect_error"
+                } else {
+                    "llm_request_failed"
+                };
+                tracing::debug!(provider = %provider, model = %model, error = %e, "Stage 3 request failed");
                 return Stage3Outcome {
                     hit: None,
-                    skipped_reason: Some("llm_request_failed_or_timeout".into()),
+                    skipped_reason: Some(reason.into()),
                     raw_error: Some(e.to_string()),
                     provider,
                     model,
                 };
             }
         };
+
+        // Some Ollama/OpenAI-compatible models reject response_format; retry once without it.
+        if resp.status().as_u16() == 400 {
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("response_format");
+            }
+            if let Ok(retry_resp) = self
+                .send_chat(&endpoint, timeout, api_key.as_deref(), &body)
+                .await
+            {
+                resp = retry_resp;
+            }
+        }
 
         if !resp.status().is_success() {
             let status = resp.status();
@@ -232,9 +251,22 @@ impl LlmClient {
             model,
         }
     }
+    async fn send_chat(
+        &self,
+        endpoint: &str,
+        timeout: Duration,
+        api_key: Option<&str>,
+        body: &serde_json::Value,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        let mut req = self.http.post(endpoint).timeout(timeout).json(body);
+        if let Some(key) = api_key {
+            req = req.bearer_auth(key);
+        }
+        req.send().await
+    }
 }
 
-fn parse_route_json(content: &str) -> Option<LlmRouteResponse> {
+pub fn parse_route_json(content: &str) -> Option<LlmRouteResponse> {
     let trimmed = content.trim();
     if let Ok(parsed) = serde_json::from_str::<LlmRouteResponse>(trimmed) {
         return Some(parsed);
@@ -245,4 +277,23 @@ fn parse_route_json(content: &str) -> Option<LlmRouteResponse> {
         return None;
     }
     serde_json::from_str::<LlmRouteResponse>(&trimmed[start..=end]).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_route_json_handles_plain_and_fenced() {
+        let p = parse_route_json(r#"{"route_id":"github","confidence":0.95}"#).unwrap();
+        assert_eq!(p.route_id, "github");
+        assert!(p.confidence > 0.9);
+
+        let fenced = "```json\n{\"route_id\":\"docs_rs\",\"rewritten_query\":\"axum\",\"confidence\":0.88}\n```";
+        let p2 = parse_route_json(fenced).unwrap();
+        assert_eq!(p2.route_id, "docs_rs");
+        assert_eq!(p2.rewritten_query.as_deref(), Some("axum"));
+
+        assert!(parse_route_json("not json").is_none());
+    }
 }

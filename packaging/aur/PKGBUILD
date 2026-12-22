@@ -1,0 +1,18 @@
+# Maintainer: Hong Kong Kiwi AI Lab <andy+github@savage.hk>
+pkgname=qroute-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Zero-hosting single-binary local smart search router in Rust (prebuilt binary)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/hongkongkiwi-ai-lab/ai-browser-search'
+license=('MIT')
+provides=('qroute')
+conflicts=('qroute')
+source_x86_64=("qroute-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/qroute-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("qroute-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz::${url}/releases/download/v${pkgver}/qroute-v${pkgver}-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/qroute" "${pkgdir}/usr/bin/qroute"
+}
