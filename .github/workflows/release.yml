@@ -267,8 +267,14 @@ jobs:
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: HongKongKiwiAILab.Qroute
-          version: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          release-tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           installers-regex: '\.zip$'
+          token: ${{ secrets.WINGET_TOKEN }}
+          fork-user: hongkongkiwi-ai-lab
+
+      - name: Skip when WINGET_TOKEN is unset
+        if: env.WINGET_TOKEN == ''
+        run: echo "WINGET_TOKEN is not configured; skipping Winget manifest submission."
 
   update-release-notes:
     name: Add package install links to release notes
