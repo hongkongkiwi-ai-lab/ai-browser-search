@@ -66,7 +66,7 @@ urlencoding = "2"
 # Optional native ONNX semantic embedding tier (--features semantic)
 ndarray = { version = "0.17", optional = true }
 ort = { version = "2.0.0-rc.9", optional = true, features = ["load-dynamic"] }
-tokenizers = { version = "0.21", optional = true, default-features = false, features = ["onig"] }
+tokenizers = { version = "0.23", optional = true, default-features = false, features = ["onig"] }
 
 [profile.release]
 lto = "thin"
