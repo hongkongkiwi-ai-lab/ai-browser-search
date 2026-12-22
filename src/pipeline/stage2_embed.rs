@@ -50,7 +50,7 @@ impl SemanticIndex {
                     vec: embed_text(
                         &text,
                         #[cfg(feature = "semantic")]
-                        onnx.as_ref(),
+                        onnx.as_deref(),
                     ),
                     text,
                 });
@@ -62,7 +62,7 @@ impl SemanticIndex {
                         vec: embed_text(
                             ex,
                             #[cfg(feature = "semantic")]
-                            onnx.as_ref(),
+                            onnx.as_deref(),
                         ),
                         text: ex.clone(),
                     });
@@ -76,7 +76,7 @@ impl SemanticIndex {
                     vec: embed_text(
                         &ex.text,
                         #[cfg(feature = "semantic")]
-                        onnx.as_ref(),
+                        onnx.as_deref(),
                     ),
                     text: ex.text.clone(),
                 });
@@ -98,7 +98,7 @@ impl SemanticIndex {
             let vec = embed_text(
                 &text,
                 #[cfg(feature = "semantic")]
-                self.onnx.as_ref(),
+                self.onnx.as_deref(),
             );
             entries.push(IndexedEntry {
                 route_id,
@@ -140,7 +140,7 @@ impl SemanticIndex {
         let qvec = embed_text(
             query,
             #[cfg(feature = "semantic")]
-            self.onnx.as_ref(),
+            self.onnx.as_deref(),
         );
 
         let mut best_by_route: HashMap<String, CandidateScore> = HashMap::new();
@@ -281,17 +281,25 @@ impl OnnxEmbedder {
             );
             return None;
         }
-        let session =
-            match ort::session::Session::builder().and_then(|b| b.commit_from_file(&model_path)) {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed loading ONNX model {}: {e}; falling back to lexical_vec",
-                        model_path.display()
-                    );
-                    return None;
-                }
-            };
+        let env = match ort::init().build() {
+            Ok(env) => env,
+            Err(e) => {
+                tracing::warn!("Failed initializing ONNX Runtime environment: {e}; falling back to lexical_vec");
+                return None;
+            }
+        };
+        let session = match ort::session::Session::builder(&env)
+            .and_then(|mut b| b.commit_from_file(&model_path))
+        {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    "Failed loading ONNX model {}: {e}; falling back to lexical_vec",
+                    model_path.display()
+                );
+                return None;
+            }
+        };
         let tokenizer = match tokenizers::Tokenizer::from_file(&tok_path) {
             Ok(t) => t,
             Err(e) => {
@@ -314,38 +322,44 @@ impl OnnxEmbedder {
         let mask: Vec<i64> = enc.get_attention_mask().iter().map(|&x| x as i64).collect();
         let type_ids: Vec<i64> = enc.get_type_ids().iter().map(|&x| x as i64).collect();
         let seq_len = ids.len();
-        let input_ids = ndarray::Array2::from_shape_vec((1, seq_len), ids).ok()?;
-        let attn_mask = ndarray::Array2::from_shape_vec((1, seq_len), mask.clone()).ok()?;
+        let input_ids = ort::value::Tensor::from_array(([1usize, seq_len], ids)).ok()?;
+        let attn_mask = ort::value::Tensor::from_array(([1usize, seq_len], mask.clone())).ok()?;
 
         let mut session = self.session.lock().ok()?;
-        let wants_type_ids = session.inputs.iter().any(|i| i.name == "token_type_ids");
+        let wants_type_ids = session
+            .inputs()
+            .iter()
+            .any(|i| i.name() == "token_type_ids");
         let outputs = if wants_type_ids {
-            let token_types = ndarray::Array2::from_shape_vec((1, seq_len), type_ids).ok()?;
+            let token_types = ort::value::Tensor::from_array(([1usize, seq_len], type_ids)).ok()?;
             session
-                .run(ort::inputs![input_ids, attn_mask, token_types].ok()?)
+                .run(ort::inputs![input_ids, attn_mask, token_types])
                 .map_err(|e| tracing::warn!("ONNX inference failed: {e}"))
                 .ok()?
         } else {
             session
-                .run(ort::inputs![input_ids, attn_mask].ok()?)
+                .run(ort::inputs![input_ids, attn_mask])
                 .map_err(|e| tracing::warn!("ONNX inference failed: {e}"))
                 .ok()?
         };
-        let arr = outputs[0]
+        let (shape, data) = outputs[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| tracing::warn!("ONNX output extraction failed: {e}"))
             .ok()?;
-        let shape = arr.shape();
         if shape.len() != 3 {
             return None;
         }
-        let hidden = shape[2];
+        let hidden = usize::try_from(shape[2]).ok()?;
+        if hidden == 0 || data.len() < seq_len.saturating_mul(hidden) {
+            return None;
+        }
         let mut pooled = vec![0.0f32; hidden];
         let mut count = 0.0f32;
         for (t, &m) in mask.iter().enumerate() {
             if m == 1 {
-                for h in 0..hidden {
-                    pooled[h] += arr[[0, t, h]];
+                let row = &data[t * hidden..(t + 1) * hidden];
+                for (dst, &src) in pooled.iter_mut().zip(row) {
+                    *dst += src;
                 }
                 count += 1.0;
             }

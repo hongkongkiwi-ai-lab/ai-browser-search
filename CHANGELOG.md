@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[lints.rust] unsafe_code = "forbid"` and crates.io/binstall metadata in
   `Cargo.toml`.
 
+### Fixed
+
+- Upgraded `rusqlite` from `0.33` to `0.41` to resolve `RUSTSEC-2026-0459`
+  (`libsqlite3-sys` CVE-2026-119375).
+- Updated the optional `semantic` feature (`ort` `2.0.0-rc.15` API) in
+  `src/pipeline/stage2_embed.rs` and removed the unused `ndarray` dependency.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added
