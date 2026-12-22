@@ -12,7 +12,7 @@ vendor: Hong Kong Kiwi AI Lab
 homepage: https://github.com/hongkongkiwi-ai-lab/ai-browser-search
 license: MIT
 contents:
-  - src: ${BIN_PATH}
+  - src: dist/bin/qroute
     dst: /usr/bin/qroute
     file_info:
       mode: 0755

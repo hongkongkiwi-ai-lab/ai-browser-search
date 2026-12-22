@@ -57,14 +57,15 @@ jobs:
       - name: Download published Linux release binaries
         run: |
           set -euo pipefail
-          mkdir -p dist/linux-amd64 dist/linux-arm64 tmp
+          mkdir -p oci-ctx/dist/linux-amd64 oci-ctx/dist/linux-arm64 tmp
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             -p "qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" \
             -p "qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
             -D tmp
-          tar -xzf "tmp/qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C dist/linux-amd64
-          tar -xzf "tmp/qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" -C dist/linux-arm64
-          chmod 755 dist/linux-amd64/qroute dist/linux-arm64/qroute
+          tar -xzf "tmp/qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" -C oci-ctx/dist/linux-amd64
+          tar -xzf "tmp/qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" -C oci-ctx/dist/linux-arm64
+          chmod 755 oci-ctx/dist/linux-amd64/qroute oci-ctx/dist/linux-arm64/qroute
+          cp LICENSE oci-ctx/LICENSE
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -89,10 +90,10 @@ jobs:
           )
           docker buildx build --platform linux/amd64 "${labels[@]}" \
             -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-amd64 \
-            -t "${IMAGE}:${TAG}-amd64" --push .
+            -t "${IMAGE}:${TAG}-amd64" --push oci-ctx
           docker buildx build --platform linux/arm64 "${labels[@]}" \
             -f docker/Dockerfile.prebuilt --build-arg BIN_DIR=dist/linux-arm64 \
-            -t "${IMAGE}:${TAG}-arm64" --push .
+            -t "${IMAGE}:${TAG}-arm64" --push oci-ctx
           docker buildx imagetools create -t "${IMAGE}:${TAG}" -t "${IMAGE}:latest" \
             "${IMAGE}:${TAG}-amd64" "${IMAGE}:${TAG}-arm64"
           echo "Published \`${IMAGE}:${TAG}\` and \`${IMAGE}:latest\` (linux/amd64, linux/arm64)" >> "$GITHUB_STEP_SUMMARY"
@@ -176,7 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          mkdir -p dist/amd64 dist/arm64 out tmp
+          mkdir -p dist/amd64 dist/arm64 dist/bin out tmp
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
             -p "qroute-${TAG}-x86_64-unknown-linux-gnu.tar.gz" \
             -p "qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" \
@@ -185,12 +186,16 @@ jobs:
           tar -xzf "tmp/qroute-${TAG}-aarch64-unknown-linux-gnu.tar.gz" -C dist/arm64
           chmod 755 dist/amd64/qroute dist/arm64/qroute
 
+          # Expand ${BIN_PATH} for tags created before nfpm.yaml switched to dist/bin/qroute.
+          # shellcheck disable=SC2016
+          sed 's|src: \${BIN_PATH}|src: dist/bin/qroute|' packaging/nfpm.yaml > /tmp/nfpm.yaml
           for pair in "amd64:dist/amd64/qroute" "arm64:dist/arm64/qroute"; do
             ARCH="${pair%%:*}"
             BIN_PATH="${pair#*:}"
-            export VERSION ARCH BIN_PATH
-            nfpm package --config packaging/nfpm.yaml --packager deb --target out/
-            nfpm package --config packaging/nfpm.yaml --packager rpm --target out/
+            cp "$BIN_PATH" dist/bin/qroute
+            export VERSION ARCH
+            nfpm package --config /tmp/nfpm.yaml --packager deb --target out/
+            nfpm package --config /tmp/nfpm.yaml --packager rpm --target out/
           done
 
           (
