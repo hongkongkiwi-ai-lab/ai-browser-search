@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::process::Command;
 
