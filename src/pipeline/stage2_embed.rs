@@ -1,0 +1,316 @@
+use crate::config::CompiledConfig;
+use crate::store::ExemplarEntry;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+const VEC_DIM: usize = 512;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CandidateScore {
+    pub route_id: String,
+    pub score: f32,
+    pub matched_text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Stage2Result {
+    pub engine: &'static str,
+    pub hit: Option<CandidateScore>,
+    pub top_candidates: Vec<CandidateScore>,
+    pub margin: f32,
+}
+
+#[derive(Debug, Clone)]
+struct IndexedEntry {
+    route_id: String,
+    text: String,
+    vec: Vec<f32>,
+}
+
+pub struct SemanticIndex {
+    entries: Vec<IndexedEntry>,
+    #[cfg(feature = "semantic")]
+    onnx: Option<OnnxEmbedder>,
+}
+
+impl SemanticIndex {
+    pub fn build(cfg: &CompiledConfig, exemplars: &[ExemplarEntry]) -> Self {
+        #[cfg(feature = "semantic")]
+        let onnx = OnnxEmbedder::try_load(&cfg.raw.semantic.model);
+
+        let mut entries = Vec::new();
+        for route in &cfg.raw.routes {
+            if route.skip_semantic {
+                continue;
+            }
+            if !route.description.trim().is_empty() {
+                let text = format!("{} {}", route.name, route.description);
+                entries.push(IndexedEntry {
+                    route_id: route.id.clone(),
+                    vec: embed_text(
+                        &text,
+                        #[cfg(feature = "semantic")]
+                        onnx.as_ref(),
+                    ),
+                    text,
+                });
+            }
+            for ex in &route.examples {
+                if !ex.trim().is_empty() {
+                    entries.push(IndexedEntry {
+                        route_id: route.id.clone(),
+                        vec: embed_text(
+                            ex,
+                            #[cfg(feature = "semantic")]
+                            onnx.as_ref(),
+                        ),
+                        text: ex.clone(),
+                    });
+                }
+            }
+        }
+        for ex in exemplars {
+            if cfg.route_by_id.contains_key(&ex.route_id) && !ex.text.trim().is_empty() {
+                entries.push(IndexedEntry {
+                    route_id: ex.route_id.clone(),
+                    vec: embed_text(
+                        &ex.text,
+                        #[cfg(feature = "semantic")]
+                        onnx.as_ref(),
+                    ),
+                    text: ex.text.clone(),
+                });
+            }
+        }
+        Self {
+            entries,
+            #[cfg(feature = "semantic")]
+            onnx,
+        }
+    }
+
+    pub fn add_exemplar(&mut self, route_id: String, text: String) {
+        let vec = embed_text(
+            &text,
+            #[cfg(feature = "semantic")]
+            self.onnx.as_ref(),
+        );
+        self.entries.push(IndexedEntry {
+            route_id,
+            text,
+            vec,
+        });
+    }
+
+    pub fn engine_name(&self) -> &'static str {
+        #[cfg(feature = "semantic")]
+        if self.onnx.is_some() {
+            return "onnx";
+        }
+        "lexical_vec"
+    }
+
+    pub fn search(&self, query: &str, cfg: &CompiledConfig) -> Stage2Result {
+        if !cfg.raw.semantic.enabled || self.entries.is_empty() || query.trim().is_empty() {
+            return Stage2Result {
+                engine: self.engine_name(),
+                hit: None,
+                top_candidates: Vec::new(),
+                margin: 0.0,
+            };
+        }
+
+        let qvec = embed_text(
+            query,
+            #[cfg(feature = "semantic")]
+            self.onnx.as_ref(),
+        );
+
+        let mut best_by_route: HashMap<String, CandidateScore> = HashMap::new();
+        for entry in &self.entries {
+            let score = cosine_similarity(&qvec, &entry.vec);
+            best_by_route
+                .entry(entry.route_id.clone())
+                .and_modify(|cur| {
+                    if score > cur.score {
+                        cur.score = score;
+                        cur.matched_text = entry.text.clone();
+                    }
+                })
+                .or_insert_with(|| CandidateScore {
+                    route_id: entry.route_id.clone(),
+                    score,
+                    matched_text: entry.text.clone(),
+                });
+        }
+
+        let mut ranked: Vec<CandidateScore> = best_by_route.into_values().collect();
+        ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        ranked.truncate(5);
+
+        let top1 = ranked.first().map(|c| c.score).unwrap_or(0.0);
+        let top2 = ranked.get(1).map(|c| c.score).unwrap_or(0.0);
+        let margin = top1 - top2;
+
+        let min_score = if self.engine_name() == "onnx" {
+            cfg.raw.semantic.min_score
+        } else {
+            cfg.raw.semantic.lexical_min_score
+        };
+
+        let hit = if top1 >= min_score && margin >= cfg.raw.semantic.min_margin {
+            ranked.first().cloned()
+        } else {
+            None
+        };
+
+        Stage2Result {
+            engine: self.engine_name(),
+            hit,
+            top_candidates: ranked,
+            margin,
+        }
+    }
+}
+
+fn embed_text(
+    text: &str,
+    #[cfg(feature = "semantic")] onnx: Option<&OnnxEmbedder>,
+) -> Vec<f32> {
+    #[cfg(feature = "semantic")]
+    if let Some(model) = onnx {
+        if let Some(v) = model.embed(text) {
+            return v;
+        }
+    }
+    hash_embed(text)
+}
+
+/// Fast zero-dependency normalized hashed word + char n-gram embedding.
+/// Gives immediate offline semantic/lexical vector matching with zero model downloads.
+pub fn hash_embed(text: &str) -> Vec<f32> {
+    let mut vec = vec![0.0f32; VEC_DIM];
+    let lower = text.to_lowercase();
+    let stopwords = [
+        "the", "a", "an", "of", "to", "in", "for", "on", "with", "at", "by", "from", "is", "are",
+        "be", "and", "or", "as", "it",
+    ];
+
+    for raw in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+        if raw.is_empty() || stopwords.contains(&raw) {
+            continue;
+        }
+        // Full word token gets higher weight
+        let h = fnv1a(raw.as_bytes());
+        let idx = (h as usize) % VEC_DIM;
+        let sign = if (h >> 32) & 1 == 0 { 1.0 } else { -1.0 };
+        vec[idx] += sign * 2.2;
+
+        // Character 3-grams give typo & morphology tolerance
+        let chars: Vec<char> = raw.chars().collect();
+        if chars.len() >= 3 {
+            for win in chars.windows(3) {
+                let s: String = win.iter().collect();
+                let gh = fnv1a(s.as_bytes());
+                let gi = (gh as usize) % VEC_DIM;
+                let gs = if (gh >> 32) & 1 == 0 { 1.0 } else { -1.0 };
+                vec[gi] += gs * 0.55;
+            }
+        }
+    }
+
+    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-6 {
+        for x in &mut vec {
+            *x /= norm;
+        }
+    }
+    vec
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return 0.0;
+    }
+    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+}
+
+#[cfg(feature = "semantic")]
+struct OnnxEmbedder {
+    session: std::sync::Mutex<ort::session::Session>,
+    tokenizer: tokenizers::Tokenizer,
+}
+
+#[cfg(feature = "semantic")]
+impl OnnxEmbedder {
+    fn try_load(model_name: &str) -> Option<Self> {
+        let dir = crate::config::default_models_dir().join(model_name);
+        let model_path = dir.join("model.onnx");
+        let tok_path = dir.join("tokenizer.json");
+        if !model_path.exists() || !tok_path.exists() {
+            return None;
+        }
+        let session = ort::session::Session::builder()
+            .ok()?
+            .commit_from_file(&model_path)
+            .ok()?;
+        let tokenizer = tokenizers::Tokenizer::from_file(&tok_path).ok()?;
+        Some(Self {
+            session: std::sync::Mutex::new(session),
+            tokenizer,
+        })
+    }
+
+    fn embed(&self, text: &str) -> Option<Vec<f32>> {
+        let enc = self.tokenizer.encode(text, true).ok()?;
+        let ids: Vec<i64> = enc.get_ids().iter().map(|&x| x as i64).collect();
+        let mask: Vec<i64> = enc.get_attention_mask().iter().map(|&x| x as i64).collect();
+        let type_ids: Vec<i64> = enc.get_type_ids().iter().map(|&x| x as i64).collect();
+        let seq_len = ids.len();
+        let input_ids = ndarray::Array2::from_shape_vec((1, seq_len), ids).ok()?;
+        let attn_mask = ndarray::Array2::from_shape_vec((1, seq_len), mask.clone()).ok()?;
+        let token_types = ndarray::Array2::from_shape_vec((1, seq_len), type_ids).ok()?;
+
+        let mut session = self.session.lock().ok()?;
+        let outputs = session
+            .run(ort::inputs![input_ids, attn_mask, token_types].ok()?)
+            .ok()?;
+        let arr = outputs[0].try_extract_tensor::<f32>().ok()?;
+        let shape = arr.shape();
+        if shape.len() != 3 {
+            return None;
+        }
+        let hidden = shape[2];
+        let mut pooled = vec![0.0f32; hidden];
+        let mut count = 0.0f32;
+        for (t, &m) in mask.iter().enumerate() {
+            if m == 1 {
+                for h in 0..hidden {
+                    pooled[h] += arr[[0, t, h]];
+                }
+                count += 1.0;
+            }
+        }
+        if count > 0.0 {
+            for v in &mut pooled {
+                *v /= count;
+            }
+        }
+        let norm: f32 = pooled.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if norm > 1e-6 {
+            for v in &mut pooled {
+                *v /= norm;
+            }
+        }
+        Some(pooled)
+    }
+}

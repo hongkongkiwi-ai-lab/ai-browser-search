@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>qroute — Local Search Router</title>
+  <link rel="search" type="application/opensearchdescription+xml" title="qroute" href="/opensearch.xml" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>qroute</h1>
+        <span class="meta" id="statusMeta">loading…</span>
+      </div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="inspector">Inspector</button>
+        <button class="tab" data-tab="history">History</button>
+        <button class="tab" data-tab="routes">Routes</button>
+        <button class="tab" data-tab="config">Config</button>
+        <button class="tab" data-tab="setup">Browser Setup</button>
+      </nav>
+    </header>
+
+    <section class="stats-row" id="statsRow">
+      <div class="stat"><div class="label">Total Queries</div><div class="val" id="stTotal">0</div></div>
+      <div class="stat"><div class="label">p50 Latency</div><div class="val" id="stP50">0 µs</div></div>
+      <div class="stat"><div class="label">p95 Latency</div><div class="val" id="stP95">0 µs</div></div>
+      <div class="stat"><div class="label">AI Call Rate</div><div class="val" id="stAi">0%</div></div>
+      <div class="stat"><div class="label">Privacy Blocks</div><div class="val" id="stPriv">0</div></div>
+      <div class="stat"><div class="label">Corrections</div><div class="val" id="stCorr">0</div></div>
+    </section>
+
+    <main>
+      <section class="panel active" id="tab-inspector">
+        <form id="testForm" class="test-bar">
+          <input id="testInput" type="text" placeholder="Try: !gh tokio-rs/axum · ENG-123 · why is rust async? · sk-secret123..." autocomplete="off" />
+          <label class="chk"><input type="checkbox" id="allowLlm" checked /> Stage 3 LLM</label>
+          <button type="submit">Trace</button>
+        </form>
+        <div id="traceOut" class="card muted">Enter a query above to inspect stage-by-stage routing, privacy checks, semantic scores, and latency.</div>
+      </section>
+
+      <section class="panel" id="tab-history">
+        <div class="panel-head">
+          <h2>Recent Queries</h2>
+          <div>
+            <button class="btn-sec" id="refreshHistory">Refresh</button>
+            <button class="btn-danger" id="clearHistory">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Query</th><th>Stage</th><th>Route</th><th>Latency</th><th>Action</th></tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-routes">
+        <div class="panel-head">
+          <h2>Configured Routes</h2>
+          <span class="meta" id="routesMeta"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>ID</th><th>Name</th><th>Bangs</th><th>Category</th><th>URL Template</th></tr>
+            </thead>
+            <tbody id="routesBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel" id="tab-config">
+        <div class="panel-head">
+          <div>
+            <h2>config.toml</h2>
+            <span class="meta" id="cfgPath"></span>
+          </div>
+          <button id="saveConfig">Save &amp; Hot-Reload</button>
+        </div>
+        <textarea id="cfgEditor" spellcheck="false"></textarea>
+        <div id="cfgMsg" class="msg"></div>
+      </section>
+
+      <section class="panel" id="tab-setup">
+        <div class="card">
+          <h2>Set as Browser Default Search Engine</h2>
+          <p class="sub">Zero hosting required. Point your browser's custom search engine to your local <code>qroute</code> daemon:</p>
+          <div class="kv"><span>Search URL</span><code id="setupSearchUrl">http://127.0.0.1:4190/?q=%s</code></div>
+          <div class="kv"><span>Suggestions URL</span><code id="setupSuggestUrl">http://127.0.0.1:4190/suggest?q=%s</code></div>
+          <div class="kv"><span>OpenSearch XML</span><code id="setupXmlUrl">http://127.0.0.1:4190/opensearch.xml</code></div>
+          <h3>Escape Hatches</h3>
+          <ul>
+            <li><code>\query</code> — Force default web search</li>
+            <li><code>query?</code> — Force default AI chat</li>
+            <li><code>!gh rust</code> or <code>rust !gh</code> — Bang anywhere</li>
+            <li><code>localhost:3000</code>, <code>app.local</code>, <code>https://…</code> — Direct passthrough</li>
+          </ul>
+          <h3>Quick Browser Paths</h3>
+          <ul>
+            <li><strong>Chrome / Arc / Brave / Edge:</strong> Settings → Search engine → Manage search engines → Add → paste Search URL &amp; Suggestions URL → Make default</li>
+            <li><strong>Firefox:</strong> Install custom search engine via OpenSearch XML or <code>about:config</code></li>
+            <li><strong>Safari:</strong> macOS Safari does not support custom default search engines without a small redirect extension; use Chrome/Arc/Brave/Firefox or a Safari keyword redirect.</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal" id="fixModal" hidden>
+    <div class="modal-card">
+      <h3>Correct Route</h3>
+      <p class="sub">Query: <strong id="fixQuery"></strong></p>
+      <p class="sub">Current route: <code id="fixWrong"></code></p>
+      <label class="field">Should route to:
+        <select id="fixSelect"></select>
+      </label>
+      <div class="modal-actions">
+        <button class="btn-sec" id="fixCancel">Cancel</button>
+        <button id="fixSave">Teach qroute</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

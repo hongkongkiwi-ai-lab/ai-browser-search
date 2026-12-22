@@ -1,0 +1,45 @@
+[package]
+name = "qroute"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-hosting single-binary local smart search router with deterministic rules, local semantic matching, privacy firewall, and ultra-fast LLM fallback"
+license = "MIT"
+
+[features]
+default = []
+semantic = ["dep:ort", "dep:tokenizers", "dep:ndarray"]
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+futures-util = "0.3"
+hex = "0.4"
+mime_guess = "2"
+notify = "8"
+nucleo-matcher = "0.3"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream"] }
+rusqlite = { version = "0.33", features = ["bundled"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "fs", "io-util"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+urlencoding = "2"
+
+# Optional native ONNX semantic embedding tier (--features semantic)
+ndarray = { version = "0.16", optional = true }
+ort = { version = "2.0.0-rc.9", optional = true, features = ["load-dynamic"] }
+tokenizers = { version = "0.21", optional = true, default-features = false, features = ["onig"] }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1
