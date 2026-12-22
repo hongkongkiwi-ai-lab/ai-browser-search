@@ -43,7 +43,7 @@ anyhow = "1"
 axum = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
-dirs = "6"
+dirs = "7"
 futures-util = "0.3"
 hex = "0.4"
 mime_guess = "2"
