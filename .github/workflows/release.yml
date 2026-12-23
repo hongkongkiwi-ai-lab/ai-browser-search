@@ -244,14 +244,14 @@ jobs:
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - name: Trigger homebrew-ai-browser-search dispatch
+      - name: Trigger hongkongkiwi-ai-lab/homebrew-tap dispatch
         if: env.HOMEBREW_TAP_TOKEN != ''
         run: |
           set -euo pipefail
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${HOMEBREW_TAP_TOKEN}" \
-            "https://api.github.com/repos/hongkongkiwi-ai-lab/homebrew-ai-browser-search/dispatches" \
+            "https://api.github.com/repos/hongkongkiwi-ai-lab/homebrew-tap/dispatches" \
             -d "{\"event_type\":\"release-published\",\"client_payload\":{\"tag\":\"${TAG}\"}}"
 
       - name: Skip when HOMEBREW_TAP_TOKEN is unset
@@ -307,7 +307,7 @@ jobs:
             cat <<EOF
           ## Packages
 
-          - **Homebrew (macOS/Linux):** \`brew install hongkongkiwi-ai-lab/ai-browser-search/qroute\`
+          - **Homebrew (macOS/Linux):** \`brew install hongkongkiwi-ai-lab/tap/qroute\`
           - **Cargo Binstall (prebuilt):** \`cargo binstall qroute\`
           - **Cargo / crates.io:** \`cargo install qroute --locked\` (source archive: \`qroute-${VERSION}.crate\`)
           - **Debian / Ubuntu (\`.deb\`):** download \`qroute_${VERSION}_amd64.deb\` or \`qroute_${VERSION}_arm64.deb\` from the assets above and run \`sudo apt install ./qroute_${VERSION}_*.deb\`

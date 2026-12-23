@@ -78,7 +78,7 @@ The release workflow in [`.github/workflows/release.yml`](.github/workflows/rele
 
 | Channel | Command |
 | --- | --- |
-| **Homebrew (macOS/Linux)** | `brew install hongkongkiwi-ai-lab/ai-browser-search/qroute` |
+| **Homebrew (macOS/Linux)** | `brew install hongkongkiwi-ai-lab/tap/qroute` |
 | **Cargo Binstall** | `cargo binstall qroute` *(once `v*` release is published)* |
 | **Cargo / crates.io** | `cargo install qroute --locked` *(once `CARGO_REGISTRY_TOKEN` is configured)* |
 | **Debian / Ubuntu (`.deb`)** | `sudo apt install ./qroute_<version>_*.deb` |
