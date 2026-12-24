@@ -245,6 +245,8 @@ jobs:
       HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - name: Trigger hongkongkiwi-ai-lab/homebrew-tap dispatch
+        # The token may be scoped to an older tap; the unified tap also syncs every formula daily.
+        continue-on-error: true
         if: env.HOMEBREW_TAP_TOKEN != ''
         run: |
           set -euo pipefail
