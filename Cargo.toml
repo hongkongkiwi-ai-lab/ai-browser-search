@@ -47,7 +47,7 @@ dirs = "6"
 futures-util = "0.3"
 hex = "0.4"
 mime_guess = "2"
-notify = "8"
+notify = "9"
 nucleo-matcher = "0.3"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "stream"] }
