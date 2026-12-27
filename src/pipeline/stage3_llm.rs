@@ -29,14 +29,25 @@ pub struct LlmClient {
 
 impl LlmClient {
     pub fn new() -> Self {
-        let http = reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .pool_idle_timeout(Duration::from_secs(90))
             .pool_max_idle_per_host(4)
             .tcp_keepalive(Duration::from_secs(60))
             .http2_keep_alive_interval(Duration::from_secs(30))
-            .http2_keep_alive_while_idle(true)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .http2_keep_alive_while_idle(true);
+        let builder = match crate::proxy::apply_proxy(builder) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!("Proxy configuration error: {e}");
+                reqwest::Client::builder()
+                    .pool_idle_timeout(Duration::from_secs(90))
+                    .pool_max_idle_per_host(4)
+                    .tcp_keepalive(Duration::from_secs(60))
+                    .http2_keep_alive_interval(Duration::from_secs(30))
+                    .http2_keep_alive_while_idle(true)
+            }
+        };
+        let http = builder.build().unwrap_or_else(|_| reqwest::Client::new());
         Self { http }
     }
 

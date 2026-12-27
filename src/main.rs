@@ -1,8 +1,10 @@
 mod config;
 mod daemon;
 mod importers;
+mod mcp;
 mod model;
 mod pipeline;
+mod proxy;
 mod server;
 mod store;
 
@@ -42,19 +44,34 @@ struct Cli {
     #[arg(long, global = true)]
     db: Option<PathBuf>,
 
+    /// Route outbound HTTP/HTTPS/SOCKS requests through this proxy URL (overrides proxy env vars)
+    #[arg(long, global = true, value_name = "URL")]
+    proxy: Option<String>,
+
+    /// Comma-separated hosts/CIDRs to bypass the proxy (overrides NO_PROXY)
+    #[arg(long, global = true, value_name = "LIST")]
+    no_proxy: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run the local HTTP routing server and embedded Web UI
+    /// Run the local HTTP routing server, MCP Streamable HTTP endpoint (/mcp), and embedded Web UI
     Serve {
-        #[arg(long)]
+        /// Override bind host/address (default: 127.0.0.1)
+        #[arg(long, alias = "host")]
         bind: Option<String>,
+        /// Override port (default: 4190)
         #[arg(long)]
         port: Option<u16>,
+        /// Optional API key protecting /mcp (also via MCP_API_KEY env var)
+        #[arg(long, env = "MCP_API_KEY")]
+        api_key: Option<String>,
     },
+    /// Run the Model Context Protocol (MCP) server over stdio
+    Mcp,
     /// Install qroute as a background auto-start daemon (launchd / systemd / schtasks)
     Install {
         #[arg(long, default_value = "127.0.0.1")]
@@ -133,6 +150,7 @@ enum ConfigAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "qroute=info".into()),
@@ -141,11 +159,17 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    proxy::set_cli_overrides(cli.proxy.clone(), cli.no_proxy.clone());
     let cfg_path = cli.config.unwrap_or_else(default_config_path);
     let db_path = cli.db.unwrap_or_else(default_db_path);
 
     match cli.command {
-        Commands::Serve { bind, port } => run_serve(cfg_path, db_path, bind, port).await,
+        Commands::Serve {
+            bind,
+            port,
+            api_key,
+        } => run_serve(cfg_path, db_path, bind, port, api_key).await,
+        Commands::Mcp => run_mcp(cfg_path, db_path).await,
         Commands::Install { bind, port } => {
             println!("{}", daemon::install(&bind, port)?);
             Ok(())
@@ -272,6 +296,7 @@ async fn run_serve(
     db_path: PathBuf,
     bind_override: Option<String>,
     port_override: Option<u16>,
+    api_key: Option<String>,
 ) -> Result<()> {
     let (mut raw_cfg, created) = load_or_create_config(&cfg_path)?;
     if created {
@@ -338,6 +363,7 @@ async fn run_serve(
     );
     info!("Browser search URL: http://{addr}/?q=%s");
     info!("Inspector Web UI:   http://{addr}/");
+    info!("MCP Streamable HTTP: http://{addr}/mcp");
 
     let state = AppState {
         config_path: cfg_path,
@@ -347,6 +373,7 @@ async fn run_serve(
         bookmarks: shared_bookmarks,
         semantic: shared_semantic,
         llm,
+        api_key,
     };
 
     let app = build_router(state);
@@ -358,6 +385,31 @@ async fn run_serve(
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
+}
+
+async fn run_mcp(cfg_path: PathBuf, db_path: PathBuf) -> Result<()> {
+    let (raw_cfg, _created) = load_or_create_config(&cfg_path)?;
+    let compiled = Arc::new(CompiledConfig::compile(raw_cfg)?);
+    pipeline::privacy::warm_up();
+    let store = Arc::new(Store::open(&db_path)?);
+    let bangs = Arc::new(BangMap::load_with_builtins(&default_bangs_path()));
+    let bookmarks = load_all_bookmarks(&compiled.raw.bookmarks);
+    let exemplars = store.list_exemplars().unwrap_or_default();
+    let semantic = Arc::new(SemanticIndex::build(&compiled, &exemplars));
+    let llm = Arc::new(LlmClient::new());
+
+    let state = AppState {
+        config_path: cfg_path,
+        cfg: Arc::new(RwLock::new(compiled)),
+        store,
+        bangs,
+        bookmarks: Arc::new(RwLock::new(Arc::new(bookmarks))),
+        semantic: Arc::new(RwLock::new(semantic)),
+        llm,
+        api_key: None,
+    };
+
+    mcp::run_stdio(state).await
 }
 
 async fn run_test(
@@ -511,12 +563,11 @@ async fn run_doctor(cfg_path: &Path, db_path: &Path) -> Result<()> {
     );
 
     let url = format!("http://127.0.0.1:{}/api/health", compiled.raw.server.port);
-    match reqwest::Client::new()
-        .get(&url)
+    let client = proxy::apply_proxy(reqwest::Client::builder())
+        .map_err(|e| anyhow::anyhow!(e))?
         .timeout(std::time::Duration::from_millis(800))
-        .send()
-        .await
-    {
+        .build()?;
+    match client.get(&url).send().await {
         Ok(r) if r.status().is_success() => {
             println!(
                 "Daemon:     RUNNING at http://127.0.0.1:{}",

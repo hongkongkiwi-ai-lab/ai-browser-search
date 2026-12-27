@@ -136,7 +136,8 @@ Load the unpacked extension in [`extension/`](extension/) to jump directly to th
 ## CLI Reference
 
 ```bash
-qroute serve [--bind 127.0.0.1] [--port 4190]
+qroute serve [--bind/--host 127.0.0.1] [--port 4190] [--api-key <secret>]
+qroute mcp
 qroute install [--bind 127.0.0.1] [--port 4190]
 qroute uninstall
 qroute test "tokio-rs/axum" [--json] [--no-llm]
@@ -154,6 +155,44 @@ Global flags:
 
 - `--config <path>` — Override `config.toml` path (default: `~/.config/qroute/config.toml`)
 - `--db <path>` — Override SQLite `state.db` path (default: `~/.local/share/qroute/state.db`)
+- `--proxy <URL>` — Route outbound HTTP/HTTPS/SOCKS requests through this proxy URL (overrides all proxy environment variables)
+- `--no-proxy <LIST>` — Comma-separated hosts/CIDRs to bypass the proxy (overrides `NO_PROXY`/`no_proxy`)
+
+## Hosting Modes
+
+`qroute` supports CLI, MCP stdio, MCP Streamable HTTP, Docker, and Apple Container modes:
+
+- **CLI:** Run one-off queries and administration (`qroute test "tokio-rs/axum" --json`, `qroute history`, `qroute fix`, `qroute doctor`).
+- **MCP stdio:** Run `qroute mcp` to expose `route_query`, `list_routes`, `list_history`, and `correct_route` over line-delimited JSON-RPC 2.0 on `stdin`/`stdout` (all logs and warnings go to `stderr`).
+- **MCP Streamable HTTP + Health:** Run `qroute serve --host 127.0.0.1 --port 4190 [--api-key <secret>]` (or set `MCP_API_KEY`). Exposes:
+  - `POST /mcp` — Streamable HTTP JSON-RPC 2.0 MCP endpoint (when `--api-key` / `MCP_API_KEY` is set, requires `Authorization: Bearer <key>` or `X-API-Key: <key>`).
+  - `GET /health` — JSON health check endpoint (status, version, counts, LLM/semantic status).
+- **Docker (multi-arch OCI `Dockerfile` / `Containerfile`):**
+  ```bash
+  docker build -t qroute .
+  docker run --rm -p 4190:4190 -e MCP_API_KEY=secret qroute serve --host 0.0.0.0 --port 4190
+  ```
+- **Apple Container (macOS 26+):**
+  ```bash
+  container build -t qroute .
+  container run --rm -p 4190:4190 -e MCP_API_KEY=secret qroute serve --host 0.0.0.0 --port 4190
+  # Or use the helper script:
+  ./docker/apple-container.sh build
+  ./docker/apple-container.sh serve --api-key secret
+  ```
+
+## Proxy Configuration
+
+Outbound HTTP/HTTPS/SOCKS requests (Stage 3 LLM providers, `qroute model pull`, and `qroute doctor` health probes) support unified proxy configuration across CLI, MCP stdio, HTTP server, Docker, and Apple Container modes.
+
+**Precedence (highest to lowest):**
+1. CLI flags: `--proxy <URL>` and `--no-proxy <LIST>` (override all proxy environment variables).
+2. `MCP_PROXY` / `mcp_proxy` (routes all schemes).
+3. Standard environment variables: `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `SOCKS_PROXY`, and `NO_PROXY` (case-insensitive; uppercase checked before lowercase).
+
+Supported proxy schemes: `http://`, `https://`, `socks5://`, `socks5h://`, `socks4://`, and `socks4a://` (with optional `user:pass@host:port` credentials).
+
+**Override warning:** If both `--proxy` and any proxy environment variable are set — or both `--no-proxy` and `NO_PROXY`/`no_proxy` are set — `qroute` prints a warning to `stderr` (never `stdout`, keeping MCP stdio framing intact) with any embedded proxy credentials redacted as `***@host:port`.
 
 ## Configuration & Environment Variables
 
