@@ -66,9 +66,12 @@ enum Commands {
         /// Override port (default: 4190)
         #[arg(long)]
         port: Option<u16>,
-        /// Optional API key protecting /mcp (also via MCP_API_KEY env var)
+        /// Optional API key protecting /mcp and /api/* (also via MCP_API_KEY env var)
         #[arg(long, env = "MCP_API_KEY")]
         api_key: Option<String>,
+        /// Explicitly allow binding to a non-loopback address without an API key
+        #[arg(long, env = "MCP_ALLOW_UNAUTHENTICATED", default_value_t = false)]
+        allow_unauthenticated: bool,
     },
     /// Run the Model Context Protocol (MCP) server over stdio
     Mcp,
@@ -168,7 +171,18 @@ async fn main() -> Result<()> {
             bind,
             port,
             api_key,
-        } => run_serve(cfg_path, db_path, bind, port, api_key).await,
+            allow_unauthenticated,
+        } => {
+            run_serve(
+                cfg_path,
+                db_path,
+                bind,
+                port,
+                api_key,
+                allow_unauthenticated,
+            )
+            .await
+        }
         Commands::Mcp => run_mcp(cfg_path, db_path).await,
         Commands::Install { bind, port } => {
             println!("{}", daemon::install(&bind, port)?);
@@ -291,12 +305,32 @@ async fn main() -> Result<()> {
     }
 }
 
+fn validate_serve_auth(
+    addr: SocketAddr,
+    api_key: Option<&str>,
+    allow_unauthenticated: bool,
+) -> Result<()> {
+    let has_key = api_key.map(str::trim).filter(|s| !s.is_empty()).is_some();
+    if !addr.ip().is_loopback() && !has_key {
+        if !allow_unauthenticated {
+            anyhow::bail!(
+                "Refusing to bind non-loopback address {addr} without authentication: pass --api-key (or set MCP_API_KEY), or pass --allow-unauthenticated (or MCP_ALLOW_UNAUTHENTICATED=1) to explicitly allow unauthenticated access"
+            );
+        }
+        warn!(
+            "Binding non-loopback address {addr} without API key (--allow-unauthenticated enabled)"
+        );
+    }
+    Ok(())
+}
+
 async fn run_serve(
     cfg_path: PathBuf,
     db_path: PathBuf,
     bind_override: Option<String>,
     port_override: Option<u16>,
     api_key: Option<String>,
+    allow_unauthenticated: bool,
 ) -> Result<()> {
     let (mut raw_cfg, created) = load_or_create_config(&cfg_path)?;
     if created {
@@ -309,6 +343,16 @@ async fn run_serve(
         raw_cfg.server.port = p;
     }
     let compiled = Arc::new(CompiledConfig::compile(raw_cfg)?);
+    let bind = compiled.raw.server.bind.clone();
+    let port = compiled.raw.server.port;
+    let addr: SocketAddr = format!("{bind}:{port}")
+        .parse()
+        .with_context(|| format!("Invalid bind address '{bind}:{port}'"))?;
+    let api_key = api_key
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty());
+    validate_serve_auth(addr, api_key.as_deref(), allow_unauthenticated)?;
+
     pipeline::privacy::warm_up();
     let store = Arc::new(Store::open(&db_path)?);
     let bangs = Arc::new(BangMap::load_with_builtins(&default_bangs_path()));
@@ -316,12 +360,6 @@ async fn run_serve(
     let exemplars = store.list_exemplars().unwrap_or_default();
     let semantic = SemanticIndex::build(&compiled, &exemplars);
     let llm = Arc::new(LlmClient::new());
-
-    let bind = compiled.raw.server.bind.clone();
-    let port = compiled.raw.server.port;
-    let addr: SocketAddr = format!("{bind}:{port}")
-        .parse()
-        .with_context(|| format!("Invalid bind address '{bind}:{port}'"))?;
 
     let shared_cfg = Arc::new(RwLock::new(compiled.clone()));
     let bm_paths = discover_bookmark_paths(&compiled.raw.bookmarks);
@@ -595,6 +633,50 @@ impl CompiledConfig {
 }
 
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            signal.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
     info!("Shutting down qroute...");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn non_loopback_bind_requires_auth_or_explicit_opt_in() {
+        let loopback: SocketAddr = "127.0.0.1:4190".parse().unwrap();
+        let loopback_v6: SocketAddr = "[::1]:4190".parse().unwrap();
+        let all_ifaces: SocketAddr = "0.0.0.0:4190".parse().unwrap();
+        let lan: SocketAddr = "192.168.1.50:4190".parse().unwrap();
+
+        assert!(validate_serve_auth(loopback, None, false).is_ok());
+        assert!(validate_serve_auth(loopback_v6, None, false).is_ok());
+
+        assert!(validate_serve_auth(all_ifaces, None, false).is_err());
+        assert!(validate_serve_auth(all_ifaces, Some("   "), false).is_err());
+        assert!(validate_serve_auth(lan, None, false).is_err());
+
+        assert!(validate_serve_auth(all_ifaces, Some("my-secret"), false).is_ok());
+        assert!(validate_serve_auth(all_ifaces, None, true).is_ok());
+    }
 }
