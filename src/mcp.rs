@@ -529,14 +529,18 @@ mod tests {
     use tokio::sync::RwLock;
 
     fn test_state() -> AppState {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let compiled = Arc::new(CompiledConfig::compile(Config::default()).unwrap());
         let tmp = std::env::temp_dir().join(format!(
-            "qroute_mcp_test_{}_{}.db",
+            "qroute_mcp_test_{}_{}_{}.db",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            seq
         ));
         let store = Arc::new(Store::open(&tmp).unwrap());
         let _ = std::fs::remove_file(&tmp);

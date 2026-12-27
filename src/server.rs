@@ -925,14 +925,17 @@ mod tests {
         api_key: Option<&str>,
         initial_toml: Option<&str>,
     ) -> TestServer {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let pid = std::process::id();
         let tmp = std::env::temp_dir();
-        let db_path = tmp.join(format!("qroute_srv_test_{pid}_{nanos}.db"));
-        let config_path = tmp.join(format!("qroute_srv_test_{pid}_{nanos}.toml"));
+        let db_path = tmp.join(format!("qroute_srv_test_{pid}_{nanos}_{seq}.db"));
+        let config_path = tmp.join(format!("qroute_srv_test_{pid}_{nanos}_{seq}.toml"));
 
         let mut cfg_raw = if let Some(raw) = initial_toml {
             std::fs::write(&config_path, raw).unwrap();
