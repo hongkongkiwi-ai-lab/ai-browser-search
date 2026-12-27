@@ -39,7 +39,10 @@ pub async fn pull_model(name: &str) -> Result<()> {
     let dir = default_models_dir().join(spec.name);
     std::fs::create_dir_all(&dir)?;
 
-    let client = reqwest::Client::new();
+    let client = crate::proxy::apply_proxy(reqwest::Client::builder())
+        .map_err(|e| anyhow::anyhow!(e))?
+        .build()
+        .context("Failed to build HTTP client")?;
     let model_dest = dir.join("model.onnx");
     let tok_dest = dir.join("tokenizer.json");
 

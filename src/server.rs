@@ -37,6 +37,7 @@ pub struct AppState {
     pub bookmarks: Arc<RwLock<Arc<Vec<BookmarkItem>>>>,
     pub semantic: Arc<RwLock<Arc<SemanticIndex>>>,
     pub llm: Arc<LlmClient>,
+    pub api_key: Option<String>,
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -44,6 +45,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/", get(handle_root))
         .route("/suggest", get(handle_suggest))
         .route("/opensearch.xml", get(handle_opensearch))
+        .route("/health", get(handle_health))
+        .route("/mcp", post(handle_mcp))
         .route("/api/health", get(handle_health))
         .route("/api/history", get(handle_history))
         .route("/api/history", delete(handle_clear_history))
@@ -310,6 +313,25 @@ async fn handle_opensearch(State(state): State<AppState>) -> Response {
         xml,
     )
         .into_response()
+}
+
+async fn handle_mcp(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<serde_json::Value>,
+) -> Response {
+    if !crate::mcp::check_api_key(state.api_key.as_deref(), &headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Unauthorized: invalid or missing API key"})),
+        )
+            .into_response();
+    }
+
+    match crate::mcp::handle_rpc(&state, payload).await {
+        Some(resp) => (StatusCode::OK, Json(resp)).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 async fn handle_health(State(state): State<AppState>) -> Response {
