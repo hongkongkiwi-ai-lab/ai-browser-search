@@ -6,7 +6,7 @@
   <h1>qroute</h1>
 
   <p>
-    <strong>Zero-hosting, single-binary local smart search router in Rust — instant bangs, regex routes, read-only browser bookmarks, local semantic matching, privacy firewall, and optional ultra-fast LLM fallback.</strong>
+    <strong>Type a repository, issue number or question into your address bar. qroute picks a destination on your machine, with an optional model for ambiguous searches.</strong>
   </p>
 
   <p>
@@ -19,23 +19,26 @@
   </p>
 
   <p>
-    <a href="#why-qroute">Why qroute?</a> ·
     <a href="#install">Install</a> ·
-    <a href="#quick-start">Quick Start</a> ·
-    <a href="#browser-setup">Browser Setup</a> ·
-    <a href="#how-it-works">How It Works</a> ·
-    <a href="#cli-reference">CLI Reference</a> ·
-    <a href="#security--privacy">Security</a> ·
-    <a href="#troubleshooting">Troubleshooting</a> ·
-    <a href="#faq">FAQ</a>
+    <a href="#quick-start">First search</a> ·
+    <a href="#browser-setup">Browser setup</a> ·
+    <a href="#cli-reference">Commands</a> ·
+    <a href="#security--privacy">Privacy</a>
   </p>
 </div>
 
----
+| Type in the address bar | Where it goes |
+| --- | --- |
+| `tokio-rs/axum` | The matching repository on GitHub |
+| `!gh rust` | A GitHub search for Rust |
+| `localhost:3000` | Directly to your local server |
+| `why is this borrow invalid?` | Your configured AI chat destination |
+
+Try `qroute test "tokio-rs/axum" --no-llm` to inspect a routing decision before changing your browser settings.
 
 ## Why qroute?
 
-Sending every browser omnibox keystroke to an external cloud router adds latency, risks leaking API keys or internal hostnames, and forces you to self-host Node/Docker stacks. **qroute** runs directly on `127.0.0.1:4190` as a single Rust binary with bundled SQLite and an embedded Inspector Web UI:
+The router listens on `127.0.0.1:4190`. Its Rust binary includes SQLite and an inspector where you can see why a rule matched and correct the destination.
 
 - **Zero Hosting Required** — No Node, no Docker, no cloud server. Bundled SQLite (WAL mode) + embedded dashboard via `rust-embed`.
 - **Stage 0 — Escape Hatches & Bangs Anywhere (`<1 ms`)** — `\query` forces default web search, `query?` forces default AI chat, `!gh rust` or `rust !gh` matches configured routes and imported DDG/Unduck bangs anywhere at the start or end, and direct URLs (`https://...`, `localhost:*`, `.local`, `.internal`, `.lan`, `.ts.net`) pass straight through.
