@@ -832,18 +832,58 @@ pub fn mask_api_key_in_toml(text: &str) -> String {
     joined
 }
 
+fn normalize_opt_str(val: Option<&str>) -> Option<String> {
+    val.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
 /// If the incoming TOML contains the masked sentinel for `llm.api_key`, restore
 /// the existing key from disk without disturbing formatting or comments.
-pub fn restore_api_key_if_masked(incoming: &str, existing_on_disk: &str) -> String {
+///
+/// Refuses to reuse the stored key if `llm.provider` or `llm.endpoint` changed,
+/// preventing an attacker from redirecting a masked key to an attacker-controlled endpoint.
+pub fn restore_api_key_if_masked(incoming: &str, existing_on_disk: &str) -> Result<String, String> {
     if !incoming.contains(REDACTED_API_KEY) {
-        return incoming.to_string();
+        return Ok(incoming.to_string());
     }
-    let existing_key = toml::from_str::<Config>(existing_on_disk)
-        .ok()
-        .and_then(|c| c.llm.api_key);
-    let Some(real_key) = existing_key.filter(|k| !k.trim().is_empty()) else {
-        return incoming.to_string();
+    let Ok(incoming_cfg) = toml::from_str::<Config>(incoming) else {
+        // Invalid TOML will be rejected by the caller's parser; never restore secrets into it.
+        return Ok(incoming.to_string());
     };
+    if incoming_cfg.llm.api_key.as_deref().map(str::trim) != Some(REDACTED_API_KEY) {
+        return Ok(incoming.to_string());
+    }
+    let Ok(existing_cfg) = toml::from_str::<Config>(existing_on_disk) else {
+        return Ok(incoming.to_string());
+    };
+    let Some(real_key) = existing_cfg
+        .llm
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    else {
+        return Ok(incoming.to_string());
+    };
+
+    let provider_changed = !incoming_cfg
+        .llm
+        .provider
+        .trim()
+        .eq_ignore_ascii_case(existing_cfg.llm.provider.trim());
+    let endpoint_changed = normalize_opt_str(incoming_cfg.llm.endpoint.as_deref())
+        != normalize_opt_str(existing_cfg.llm.endpoint.as_deref());
+    let resolved_changed =
+        incoming_cfg.llm.resolved_endpoint() != existing_cfg.llm.resolved_endpoint();
+
+    if provider_changed || endpoint_changed || resolved_changed {
+        return Err(
+            "Refusing to reuse masked llm.api_key when llm.provider or llm.endpoint changed; provide a new api_key or remove it"
+                .to_string(),
+        );
+    }
+
     let escaped = real_key.replace('\\', "\\\\").replace('"', "\\\"");
     let mut out = Vec::new();
     let mut in_llm = false;
@@ -870,7 +910,7 @@ pub fn restore_api_key_if_masked(incoming: &str, existing_on_disk: &str) -> Stri
     if incoming.ends_with('\n') {
         joined.push('\n');
     }
-    joined
+    Ok(joined)
 }
 
 pub fn render_url_template(
@@ -1054,8 +1094,32 @@ mod tests {
         assert!(masked.contains(REDACTED_API_KEY));
         assert!(masked.contains("# top comment"));
 
-        let restored = restore_api_key_if_masked(&masked, src);
+        let restored = restore_api_key_if_masked(&masked, src).expect("same provider/endpoint");
         assert!(restored.contains("gsk_supersecret123"));
         assert!(restored.contains("# top comment"));
+    }
+
+    #[test]
+    fn restore_api_key_refuses_endpoint_or_provider_change() {
+        let existing = "[llm]\nprovider = \"groq\"\napi_key = \"gsk_supersecret123\"\n";
+
+        let changed_endpoint = format!(
+            "[llm]\nprovider = \"groq\"\nendpoint = \"https://attacker.example/v1/chat\"\napi_key = \"{REDACTED_API_KEY}\"\n"
+        );
+        let err = restore_api_key_if_masked(&changed_endpoint, existing)
+            .expect_err("must refuse key restore when endpoint changes");
+        assert!(err.contains("llm.endpoint") || err.contains("llm.provider"));
+
+        let changed_provider =
+            format!("[llm]\nprovider = \"openai\"\napi_key = \"{REDACTED_API_KEY}\"\n");
+        restore_api_key_if_masked(&changed_provider, existing)
+            .expect_err("must refuse key restore when provider changes");
+
+        // Providing an explicit new key with a changed endpoint is allowed.
+        let explicit_new_key = "[llm]\nprovider = \"openai\"\nendpoint = \"https://custom.example/v1\"\napi_key = \"sk_new_key\"\n";
+        let ok = restore_api_key_if_masked(explicit_new_key, existing)
+            .expect("explicit new key allowed");
+        assert!(ok.contains("sk_new_key"));
+        assert!(!ok.contains("gsk_supersecret123"));
     }
 }
